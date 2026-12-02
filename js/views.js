@@ -30,6 +30,7 @@ DL.esc = function (s) {
     build: '<rect x="3.5" y="4" width="7" height="7" rx="2"/><rect x="13.5" y="4" width="7" height="7" rx="2"/><rect x="3.5" y="14" width="7" height="6" rx="2"/><rect x="13.5" y="14" width="7" height="6" rx="2"/>',
     play: '<path d="M7 4.5l12 7.5-12 7.5v-15z"/>',
     arrow: '<path d="M9 4.5l7.5 7.5L9 19.5"/>',
+    back: '<path d="M15 4.5 7.5 12 15 19.5"/>',
     crown: '<path d="M3.5 8l4.2 3L12 4.5 16.3 11l4.2-3-1.6 10.5H5.1L3.5 8z"/><path d="M5.1 18.5h13.8"/>',
     globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.7 5.3 3.7 8.5S14.4 18.2 12 20.5c-2.4-2.3-3.7-5.3-3.7-8.5S9.6 5.8 12 3.5z"/>',
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.2l3.2 2"/>',
@@ -65,6 +66,7 @@ DL.views = (function () {
       '<nav class="nav-list" aria-label="주 메뉴">' +
       '<button class="nav-item ' + (screen === "home" || screen === "lesson" || screen === "result" ? "active" : "") + '" data-action="nav" data-screen="home">' + icon("home") + "학습</button>" +
       '<button class="nav-item ' + (screen === "practice" ? "active" : "") + '" data-action="nav" data-screen="practice">' + icon("review") + "복습" + (due ? '<span class="nav-badge">' + due + "</span>" : "") + "</button>" +
+      '<button class="nav-item ' + (screen === "speak" || screen === "aichat" ? "active" : "") + '" data-action="nav" data-screen="speak">' + icon("chat") + "회화</button>" +
       '<button class="nav-item ' + (screen === "profile" ? "active" : "") + '" data-action="nav" data-screen="profile">' + icon("profile") + "프로필</button>" +
       "</nav>" +
       '<div class="rail-foot">' +
@@ -85,10 +87,13 @@ DL.views = (function () {
   }
 
   function mobileTop() {
+    var canBack = DL.canGoBack && DL.canGoBack();
     return '<header class="mobile-top">' +
+      '<div style="display:flex;align-items:center;gap:6px">' +
+      (canBack ? '<button class="icon-btn" data-action="nav:back" aria-label="이전 화면" title="이전 화면">' + icon("back") + '</button>' : '') +
       '<button class="brand" style="padding:0;gap:8px" data-action="nav" data-screen="home">' +
       '<div class="brand-mark" style="width:36px;height:36px;border-radius:11px;font-size:18px">D</div>' +
-      '<div class="brand-name" style="font-size:19px">Duo<span>Lang</span></div></button>' +
+      '<div class="brand-name" style="font-size:19px">Duo<span>Lang</span></div></button></div>' +
       statsStrip() + "</header>";
   }
 
@@ -98,6 +103,7 @@ DL.views = (function () {
     return '<nav class="bottom-nav" aria-label="하단 메뉴">' +
       '<button class="nav-item ' + (screen === "home" || screen === "lesson" || screen === "result" ? "active" : "") + '" data-action="nav" data-screen="home">' + icon("home") + "학습</button>" +
       '<button class="nav-item ' + (screen === "practice" ? "active" : "") + '" data-action="nav" data-screen="practice">' + icon("review") + "복습" + (due ? '<span class="nav-badge">' + due + "</span>" : "") + "</button>" +
+      '<button class="nav-item ' + (screen === "speak" || screen === "aichat" ? "active" : "") + '" data-action="nav" data-screen="speak">' + icon("chat") + "회화</button>" +
       '<button class="nav-item ' + (screen === "profile" ? "active" : "") + '" data-action="nav" data-screen="profile">' + icon("profile") + "프로필</button>" +
       "</nav>";
   }
@@ -136,6 +142,7 @@ DL.views = (function () {
       '<button class="goal-option" data-action="onboard:goal" data-xp="60"><span class="em">🔥</span><span><span class="nm">진하게</span><span class="ds">하루 30분 · 레슨 6개</span></span><span class="xp">60 XP</span></button>' +
       "</div>" +
       '<p class="tiny">1레슨은 약 4~6분이면 끝나요.</p>' +
+      '<div class="onboard-actions"><button class="btn soft wide" data-action="onboard:back">이전</button></div>' +
       "</div></div>";
   }
 
@@ -179,7 +186,7 @@ DL.views = (function () {
     }
     var q = DL.placement[p.idx];
     return '<div class="onboard-wrap"><div class="onboard"><div class="quiz-wrap">' +
-      '<div class="quiz-progress"><button class="icon-btn" data-action="placement:back" aria-label="이전">' + icon("arrow") + "</button>" +
+      '<div class="quiz-progress"><button class="icon-btn" data-action="placement:back" aria-label="이전">' + icon("back") + "</button>" +
       '<div class="bar"><i style="width:' + Math.round((p.idx + (p.answered ? 1 : 0)) / DL.placement.length * 100) + '%"></i></div>' +
       "<small>" + (p.idx + 1) + " / " + DL.placement.length + "</small></div>" +
       '<div class="quiz-card">' +
@@ -524,13 +531,16 @@ DL.views = (function () {
       '</div></section>';
   }
 
+  function pageBackBtn() {
+    if (!DL.canGoBack || !DL.canGoBack()) return "";
+    return '<button class="btn ghost sm" style="margin-bottom:8px;gap:4px" data-action="nav:back">' + icon("back") + ' 이전으로</button>';
+  }
+
   function practice() {
     var due = DL.store.dueWords(99);
     var weak = DL.store.weakWords(6);
     var level = DL.store.state.profile.level;
-    var prompts = DL.speakingPrompts[level] || [];
     var lp = DL.store.overall();
-    var sits = DL.situations || [];
 
     var dueHTML = '<div class="card practice-card review-highlight">' +
       '<div class="card-title">' + icon("review") + " 오늘의 복습</div>" +
@@ -553,6 +563,26 @@ DL.views = (function () {
         '<button class="btn soft sm wide" style="margin-top:10px" data-action="review:weak">약점만 모아 복습</button>' : "") +
       "</div>";
 
+    return shell(pageBackBtn() +
+      '<div class="page-head"><div class="page-kicker">Smart Review & Vocabulary</div><h1>복습 & 단어장</h1>' +
+      "<p>배운 표현은 망각 곡선(SRS)에 따라 자동으로 복습 대기열에 쌓이고, 약점 표현만 모아 집중 복습할 수 있어요.</p></div>" +
+      '<div class="practice-grid">' + dueHTML + weakHTML + "</div>" +
+      vocabNotebookHTML() +
+      '<section class="section-block"><div class="section-head"><h2>표현 가이드</h2><span class="sub">전체 ' + lp.pct + '% 진행</span></div>' +
+      "<p>유닛별 핵심 표현을 모아 두었어요. 잠깐씩 열어 소리 내어 읽어 보세요.</p>" +
+      '<div class="phrase-units">' + DL.curriculum[level].map(function (u) {
+        return '<button class="phrase-unit" data-action="guide:open" data-unit="' + u.id + '">' +
+          '<span class="u-emoji">' + u.emoji + "</span>" +
+          '<span style="flex:1"><span class="u-title">' + esc(u.title) + '</span><span class="u-sub">' + esc(u.titleEn) + "</span></span>" +
+          '<span class="u-count">' + u.patterns.length + "문장</span>" + icon("arrow") + "</button>";
+      }).join("") + "</div></section>");
+  }
+
+  function speak() {
+    var level = DL.store.state.profile.level;
+    var prompts = DL.speakingPrompts[level] || [];
+    var sits = DL.situations || [];
+
     var sitCardsHTML = sits.map(function (s) {
       return '<button class="sit-card" data-action="roleplay:start" data-id="' + s.id + '">' +
         '<div class="sit-emoji">' + s.emoji + '</div>' +
@@ -563,12 +593,10 @@ DL.views = (function () {
         '</div>' + icon("arrow") + '</button>';
     }).join("");
 
-    return shell('<div class="page-head"><div class="page-kicker">Speaking & Review</div><h1>회화 & 복습 센터</h1>' +
-      "<p>원어민과 핑퐁 대화를 나누고, 3초 순발력 드릴로 입에 영어를 붙여요. 배운 표현은 SRS로 자동 복습됩니다.</p></div>" +
-      '<div class="practice-grid">' + dueHTML + weakHTML + "</div>" +
-      vocabNotebookHTML() +
+    return shell(pageBackBtn() +
+      '<div class="page-head"><div class="page-kicker">Speaking Studio</div><h1>실전 영어 회화</h1>' +
+      "<p>AI와 실제 통화하듯 프리토킹하고, 3초 순발력 드릴과 실전 롤플레잉으로 입에 영어를 붙여요.</p></div>" +
       aiFreeTalkSectionHTML() +
-
       '<section class="section-block">' +
       '<div class="card" style="border:2px solid var(--orange);background:linear-gradient(135deg, var(--bg-card), rgba(255,150,0,0.06));padding:18px 20px;border-radius:20px">' +
       '<div style="display:flex;align-items:center;gap:12px">' +
@@ -593,16 +621,7 @@ DL.views = (function () {
           '<span class="go">' + icon("arrow") + "</span></button>";
       }).join("") + "</div>" +
       '<button class="btn primary wide big" style="margin-top:12px" data-action="speaking:start">🎤 말하기 연습 시작 (4문장)</button>' +
-      "</section>" +
-
-      '<section class="section-block"><div class="section-head"><h2>표현 가이드</h2><span class="sub">전체 ' + lp.pct + '% 진행</span></div>' +
-      "<p>유닛별 핵심 표현을 모아 두었어요. 잠깐씩 열어 소리 내어 읽어 보세요.</p>" +
-      '<div class="phrase-units">' + DL.curriculum[level].map(function (u) {
-        return '<button class="phrase-unit" data-action="guide:open" data-unit="' + u.id + '">' +
-          '<span class="u-emoji">' + u.emoji + "</span>" +
-          '<span style="flex:1"><span class="u-title">' + esc(u.title) + '</span><span class="u-sub">' + esc(u.titleEn) + "</span></span>" +
-          '<span class="u-count">' + u.patterns.length + "문장</span>" + icon("arrow") + "</button>";
-      }).join("") + "</div></section>");
+      "</section>");
   }
 
   /* ---------------- profile ---------------- */
@@ -619,7 +638,8 @@ DL.views = (function () {
         l.emoji + " " + l.name + "</button>";
     }).join("");
 
-    return shell('<div class="page-head"><div class="page-kicker">My Journey</div><h1>프로필</h1>' +
+    return shell(pageBackBtn() +
+      '<div class="page-head"><div class="page-kicker">My Journey</div><h1>프로필</h1>' +
       "<p>6개월 코스에서 지금 어디쯤 왔는지 확인해 보세요.</p></div>" +
 
       '<div class="profile-hero"><div class="avatar-big">' + esc(s.profile.name.slice(0, 1)) + "</div>" +
@@ -929,7 +949,7 @@ DL.views = (function () {
 
     return '<div class="ai-chat-shell">' +
       '<div class="ai-chat-top">' +
-      '<button class="lesson-close" data-action="ai:quit" aria-label="나가기">' + icon("close") + '</button>' +
+      '<button class="lesson-close" data-action="ai:quit" aria-label="이전 화면으로">' + icon("back") + '</button>' +
       stepperHTML +
       '<button class="rate-badge" style="' + liveBtnStyle + '" data-action="ai:toggle-live" title="AI 답변 후 자동으로 마이크가 켜지는 실시간 대화 모드">' + (sess.liveVoice ? '📞 통화중' : '📞 실시간 대화') + '</button>' +
       '<button class="rate-badge" data-action="setting:rate-cycle" title="배속 변경">⚡ ' + curRate + 'x</button>' +
@@ -1003,7 +1023,7 @@ DL.views = (function () {
 
   return {
     welcome: welcome, goal: goal, levelPick: levelPick, placement: placement,
-    home: home, practice: practice, profile: profile, aichat: aiChatView,
+    home: home, practice: practice, speak: speak, profile: profile, aichat: aiChatView,
     modal: modalHTML
   };
 })();

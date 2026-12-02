@@ -58,12 +58,101 @@ window.DL = window.DL || {};
     }
   }
 
-  function go(screen) {
+  var navStack = [];
+  var lastBackAt = 0;
+  var TAB_SCREENS = ["home", "practice", "speak", "profile"];
+
+  function pushBrowserState(tag) {
+    try {
+      if (window.history && window.history.pushState) {
+        window.history.pushState({ dl: tag || DL.ui.screen }, "");
+      }
+    } catch (e) {}
+  }
+
+  function recordReturnScreen() {
+    if (TAB_SCREENS.indexOf(DL.ui.screen) >= 0) {
+      if (navStack[navStack.length - 1] !== DL.ui.screen) {
+        navStack.push(DL.ui.screen);
+        if (navStack.length > 30) navStack.shift();
+      }
+      pushBrowserState("session");
+    }
+  }
+
+  function canGoBack() {
+    if (DL.ui.modal) return true;
+    var s = DL.ui.screen;
+    if (s === "lesson" || s === "result" || s === "aichat") return true;
+    if (s === "goal" || s === "levelPick" || s === "placement") return true;
+    return navStack.length > 0;
+  }
+
+  function go(screen, opts) {
+    opts = opts || {};
+    if (!opts.fromBack && DL.ui.screen && DL.ui.screen !== screen && TAB_SCREENS.indexOf(DL.ui.screen) >= 0) {
+      if (navStack[navStack.length - 1] !== DL.ui.screen) {
+        navStack.push(DL.ui.screen);
+        if (navStack.length > 30) navStack.shift();
+      }
+      if (!opts.skipHistory) pushBrowserState(screen);
+    }
     DL.ui.screen = screen;
     DL.ui.modal = null;
     DL.speech.stop();
     window.scrollTo(0, 0);
     render();
+  }
+
+  function back(fallbackScreen, fromPopState) {
+    if (DL.ui.modal) {
+      DL.ui.modal = null;
+      render();
+      return true;
+    }
+
+    var s = DL.ui.screen;
+    if (s === "aichat") {
+      DL.speech.stop();
+      DL.aiSession = null;
+      var prevAi = navStack.pop() || fallbackScreen || "speak";
+      go(prevAi, { fromBack: true });
+      return true;
+    }
+
+    if (s === "lesson" || s === "result") {
+      if (DL.lesson && DL.lesson.quit) DL.lesson.quit(true);
+      var prevLesson = navStack.pop() || fallbackScreen || "home";
+      go(prevLesson, { fromBack: true });
+      return true;
+    }
+
+    if (s === "placement") {
+      var p = DL.ui.placement;
+      if (p && p.done) { p.done = false; render(); return true; }
+      if (p && p.idx > 0) { p.idx--; p.answered = false; p.selected = null; render(); return true; }
+      go("levelPick", { fromBack: true });
+      return true;
+    }
+    if (s === "levelPick") { go("goal", { fromBack: true }); return true; }
+    if (s === "goal") { go("welcome", { fromBack: true }); return true; }
+
+    if (navStack.length > 0) {
+      var prev = navStack.pop();
+      go(prev, { fromBack: true });
+      return true;
+    }
+
+    if (fromPopState) {
+      var now = Date.now();
+      if (now - lastBackAt > 2000) {
+        lastBackAt = now;
+        pushBrowserState("guard");
+        toast("한 번 더 뒤로가기를 누르면 종료됩니다.");
+        return true;
+      }
+    }
+    return false;
   }
 
   function startLesson(id, replay) {
@@ -73,6 +162,7 @@ window.DL = window.DL || {};
       toast("이전 레슨을 먼저 완료하면 열려요.");
       return;
     }
+    recordReturnScreen();
     DL.lesson.startLesson(id, { replay: !!replay });
     window.scrollTo(0, 0);
     render();
@@ -86,12 +176,14 @@ window.DL = window.DL || {};
 
   function startReview(words) {
     if (!words || !words.length) { toast("지금은 복습할 표현이 없어요."); return; }
+    recordReturnScreen();
     DL.lesson.startReview(words);
     window.scrollTo(0, 0);
     render();
   }
 
   function startSpeaking() {
+    recordReturnScreen();
     DL.lesson.startSpeaking(DL.store.state.profile.level);
     window.scrollTo(0, 0);
     render();
@@ -211,6 +303,7 @@ window.DL = window.DL || {};
         ? DL.gemini.createAdaptiveScenario(scenarioOrId)
         : (scenarios.filter(function (s) { return s.id === scenarioOrId; })[0] || scenarios[0]);
     var initPrompt = "Let's start our conversation! Please introduce yourself and kick off stage 1.";
+    recordReturnScreen();
     DL.aiSession = {
       scenario: scen,
       stage: 1,
@@ -310,6 +403,10 @@ window.DL = window.DL || {};
         if (ds.screen) go(ds.screen);
         return;
 
+      case "nav:back":
+        back();
+        return;
+
       case "say":
         DL.speech.say(ds.text, { rate: ds.slow ? 0.62 : undefined });
         return;
@@ -320,6 +417,7 @@ window.DL = window.DL || {};
         return;
 
       case "onboard:start":
+        pushBrowserState("goal");
         DL.ui.screen = "goal";
         render();
         return;
@@ -333,19 +431,23 @@ window.DL = window.DL || {};
 
       case "onboard:goal":
         DL.ui.onboard.goal = +ds.xp || 30;
+        pushBrowserState("levelPick");
         DL.ui.screen = "levelPick";
         render();
         return;
 
       case "onboard:level":
         DL.store.finishOnboarding(ds.level, DL.ui.onboard.goal, DL.ui.placement ? DL.ui.placement.score : null);
+        navStack = [];
         DL.ui.screen = "home";
+        pushBrowserState("home");
         render();
         toast(DL.levelInfo(ds.level).name + " 과정을 시작해요! 매일 조금씩이면 충분해요.");
         return;
 
       case "placement:start":
         placementReset();
+        pushBrowserState("placement");
         DL.ui.screen = "placement";
         render();
         return;
@@ -379,7 +481,7 @@ window.DL = window.DL || {};
 
       case "placement:back": {
         var p3 = DL.ui.placement;
-        if (p3.idx > 0 && !p3.answered) { p3.idx--; p3.selected = null; render(); }
+        if (p3.idx > 0) { p3.idx--; p3.answered = false; p3.selected = null; render(); }
         else { DL.ui.screen = "levelPick"; render(); }
         return;
       }
@@ -433,12 +535,14 @@ window.DL = window.DL || {};
         return;
 
       case "roleplay:start":
+        recordReturnScreen();
         DL.lesson.startRoleplay(ds.id);
         window.scrollTo(0, 0);
         render();
         return;
 
       case "rapid:start":
+        recordReturnScreen();
         DL.lesson.startRapidDrill(ds.level || DL.store.state.profile.level);
         window.scrollTo(0, 0);
         render();
@@ -556,16 +660,12 @@ window.DL = window.DL || {};
         DL.store.completeSpeaking({ xp: 25, gems: 5, speaking: count, minutes: 3, aiChat: true });
         DL.speech.sound("complete");
         toast("AI 프리토킹 완주! 기록이 저장되었어요 (+25 XP) 🎉");
-        DL.ui.screen = "practice";
-        render();
+        back("speak");
         return;
       }
 
       case "ai:quit":
-        DL.speech.stop();
-        DL.aiSession = null;
-        DL.ui.screen = "practice";
-        render();
+        back("speak");
         return;
 
       case "ai:key-modal":
@@ -1041,9 +1141,22 @@ window.DL = window.DL || {};
     if (!document.hidden) DL.store.syncHearts();
   });
 
+  try {
+    if (window.history && window.history.replaceState) {
+      window.history.replaceState({ dlRoot: true }, "");
+      window.history.pushState({ dlGuard: true }, "");
+    }
+  } catch (e) {}
+
+  window.addEventListener("popstate", function () {
+    back(null, true);
+  });
+
   DL.render = render;
   DL.toast = toast;
   DL.go = go;
+  DL.back = back;
+  DL.canGoBack = canGoBack;
   DL.handleAction = handle;
 
   render();

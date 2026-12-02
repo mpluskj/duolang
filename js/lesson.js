@@ -912,7 +912,11 @@ DL.lesson = (function () {
       case "lesson:refill": refill(); return true;
       case "lesson:nohearts": noHearts(); return true;
       case "lesson:quit": quit(); return true;
-      case "result:home": S = null; go("home"); return true;
+      case "result:home":
+        S = null;
+        if (DL.back) DL.back("home");
+        else go("home");
+        return true;
       case "result:next":
         var next = S && S.summary && S.summary.lesson ? DL.nextLessonInLevel(S.summary.lesson) : null;
         if (next) { startLesson(next.id, { skipIntro: false }); DL.render(); }
@@ -960,11 +964,14 @@ DL.lesson = (function () {
     }, 1000);
   }
 
-  function quit() {
+  function quit(skipGo) {
     clearRapidTimer();
     DL.speech.stop();
     S = null;
-    go("home");
+    if (!skipGo) {
+      if (DL.back) DL.back("home");
+      else go("home");
+    }
   }
 
   function afterRender() {
