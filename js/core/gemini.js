@@ -3,7 +3,7 @@ window.DL = window.DL || {};
 
 DL.gemini = (function () {
   var MODEL_CANDIDATES = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-flash-latest"];
-  var TTS_MODEL_CANDIDATES = ["gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"];
+  var TTS_MODEL_CANDIDATES = ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"];
   var activeModel = MODEL_CANDIDATES[0];
   var activeTtsModel = TTS_MODEL_CANDIDATES[0];
   var API_BASE = "https://generativelanguage.googleapis.com/v1beta/models/";

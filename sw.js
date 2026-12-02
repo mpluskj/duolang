@@ -1,5 +1,5 @@
 /* DuoLang service worker — offline shell with network-first updates */
-const CACHE = "duolang-v13";
+const CACHE = "duolang-v15";
 const SHELL = [
   "./",
   "./index.html",
