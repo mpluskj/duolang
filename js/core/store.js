@@ -25,7 +25,8 @@ DL.store = (function () {
       words: {},
       achievements: {},
       settings: { sound: true, heartsOn: true, rate: 0.95, theme: "light", autoAudio: true, reduceMotion: false, voiceURI: "", geminiKeys: [] },
-      stats: { correct: 0, answered: 0, minutes: 0, speaking: 0, reviews: 0, perfectLessons: 0, lessonsDone: 0, roleplays: 0, rapid: 0, aiChats: 0 }
+      stats: { correct: 0, answered: 0, minutes: 0, speaking: 0, reviews: 0, perfectLessons: 0, lessonsDone: 0, roleplays: 0, rapid: 0, aiChats: 0 },
+      aiHistory: []
     };
   }
 
@@ -41,6 +42,7 @@ DL.store = (function () {
     ["days", "lessons", "words", "achievements"].forEach(function (k) {
       if (saved[k] && typeof saved[k] === "object") out[k] = saved[k];
     });
+    if (Array.isArray(saved.aiHistory)) out.aiHistory = saved.aiHistory.slice(0, 10);
     return out;
   }
 
@@ -461,12 +463,89 @@ DL.store = (function () {
     save();
   }
 
-  function exportData() {
+  function saveCustomWord(item) {
+    if (!item || !item.en) return null;
+    var enClean = String(item.en).trim();
+    var koClean = String(item.ko || "").trim() || "AI 회화 추천 표현";
+    if (!enClean) return null;
+    var normTarget = enClean.toLowerCase();
+    var existingKey = Object.keys(state.words).filter(function (k) {
+      return state.words[k] && String(state.words[k].en || "").toLowerCase() === normTarget;
+    })[0];
+    if (existingKey) {
+      state.words[existingKey].starred = true;
+      state.words[existingKey].at = Date.now();
+      if (!state.words[existingKey].ko && koClean) state.words[existingKey].ko = koClean;
+      save();
+      return state.words[existingKey];
+    }
+    var hash = 0;
+    for (var i = 0; i < normTarget.length; i++) {
+      hash = ((hash << 5) - hash + normTarget.charCodeAt(i)) | 0;
+    }
+    var id = "ai-" + (hash >>> 0).toString(36);
+    state.words[id] = {
+      id: id,
+      en: enClean,
+      ko: koClean,
+      unitId: "ai-freetalk",
+      unitTitle: item.unitTitle || "AI 프리토킹",
+      unitEmoji: item.unitEmoji || "🤖",
+      level: state.profile.level || "beginner",
+      box: 0,
+      due: today(),
+      seen: 1,
+      right: 0,
+      wrong: 0,
+      starred: true,
+      at: Date.now()
+    };
+    save();
+    return state.words[id];
+  }
+
+  function saveAiChatRecord(session) {
+    if (!session || !Array.isArray(session.messages) || !session.messages.length) return null;
+    if (!Array.isArray(state.aiHistory)) state.aiHistory = [];
+    var record = {
+      id: "chat-" + Date.now().toString(36),
+      scenarioId: session.scenario && session.scenario.id || "custom",
+      title: session.scenario && session.scenario.title || "자유 회화",
+      emoji: session.scenario && session.scenario.emoji || "🤖",
+      role: session.scenario && session.scenario.role || "AI Tutor",
+      stage: session.stage || 1,
+      at: Date.now(),
+      date: today(),
+      messages: session.messages.slice(0, 40).map(function (m) {
+        return {
+          role: m.role,
+          text: m.text || undefined,
+          en: m.en || undefined,
+          ko: m.ko || undefined,
+          correction: m.correction || null
+        };
+      })
+    };
+    state.aiHistory.unshift(record);
+    if (state.aiHistory.length > 10) state.aiHistory = state.aiHistory.slice(0, 10);
+    save();
+    return record;
+  }
+
+  function getAiHistory() {
+    return Array.isArray(state.aiHistory) ? state.aiHistory : [];
+  }
+
+  function exportData(includeKeys) {
+    var copy = JSON.parse(JSON.stringify(state));
+    if (!includeKeys && copy.settings) {
+      copy.settings.geminiKeys = [];
+    }
     return {
       app: "DuoLang",
       version: state.version || 1,
       exportedAt: new Date().toISOString(),
-      state: state
+      state: copy
     };
   }
 
@@ -476,7 +555,11 @@ DL.store = (function () {
       var data = parsed && parsed.state ? parsed.state : parsed;
       if (!data || typeof data !== "object" || !data.profile || !data.settings) return false;
       if (!data.days || typeof data.days !== "object") return false;
+      var prevKeys = (state.settings && Array.isArray(state.settings.geminiKeys)) ? state.settings.geminiKeys.slice() : [];
       state = merge(defaultState(), data);
+      if ((!state.settings.geminiKeys || !state.settings.geminiKeys.length) && prevKeys.length) {
+        state.settings.geminiKeys = prevKeys;
+      }
       save();
       return true;
     } catch (e) {
@@ -496,6 +579,7 @@ DL.store = (function () {
     streak: streak, week: week, calendar: calendar, addXp: addXp, addGems: addGems,
     completeLesson: completeLesson, addWord: addWord, reviewAnswer: reviewAnswer,
     completeReview: completeReview, completeSpeaking: completeSpeaking,
+    saveCustomWord: saveCustomWord, saveAiChatRecord: saveAiChatRecord, getAiHistory: getAiHistory,
     dueWords: dueWords, weakWords: weakWords, starredWords: starredWords,
     allWordsList: allWordsList, toggleStar: toggleStar, learnedWords: learnedWords,
     accuracy: accuracy, achievementsView: achievementsView, checkAchievements: checkAchievements,

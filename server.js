@@ -62,7 +62,7 @@ const server = http.createServer((req, res) => {
   const url = decodeURIComponent(parsed.pathname);
 
   if (url === "/api/tts") {
-    const text = String(parsed.searchParams.get("text") || "").trim().slice(0, 300);
+    const text = String(parsed.searchParams.get("text") || "").trim().slice(0, 400);
     const lang = String(parsed.searchParams.get("lang") || "en").toLowerCase().replace(/[^a-z-]/g, "").slice(0, 8) || "en";
     const rawSpeed = Number(parsed.searchParams.get("speed") || 0.95);
     const speed = Math.min(1.4, Math.max(0.6, isFinite(rawSpeed) ? rawSpeed : 0.95)).toFixed(2);
@@ -126,5 +126,6 @@ server.listen(port, process.env.HOST || "0.0.0.0", () => {
   console.log("");
   console.log("휴대폰이 같은 Wi-Fi에 있으면 Mobile 주소로 접속하세요.");
   console.log("연결이 안 되면 Windows 방화벽에서 Node.js의 사설 네트워크 접속을 허용하세요.");
+  console.log("참고: 모바일 브라우저 마이크(음성 인식)는 HTTPS 환경(예: ngrok/Cloudflare Tunnel)에서 동작합니다.");
 });
 

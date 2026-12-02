@@ -109,7 +109,7 @@ window.DL = window.DL || {};
     }, 50);
   }
 
-  function startAiSession(scenarioId) {
+  function startAiSession(scenarioOrId) {
     if (!DL.gemini || !DL.gemini.hasKey()) {
       toast("Gemini API 키를 먼저 등록해 주세요.");
       DL.ui.modal = { type: "geminiKeys" };
@@ -117,13 +117,20 @@ window.DL = window.DL || {};
       return;
     }
     var scenarios = DL.gemini.SCENARIOS;
-    var scen = scenarios.filter(function (s) { return s.id === scenarioId; })[0] || scenarios[0];
+    var scen = (scenarioOrId && typeof scenarioOrId === "object")
+      ? scenarioOrId
+      : (scenarioOrId === "unit-focus" || scenarioOrId === "review-focus")
+        ? DL.gemini.createAdaptiveScenario(scenarioOrId)
+        : (scenarios.filter(function (s) { return s.id === scenarioOrId; })[0] || scenarios[0]);
+    var initPrompt = "Let's start our conversation! Please introduce yourself and kick off stage 1.";
     DL.aiSession = {
       scenario: scen,
       stage: 1,
       history: [],
       messages: [],
       loading: true,
+      error: null,
+      lastPrompt: initPrompt,
       draft: "",
       mic: "idle"
     };
@@ -131,10 +138,11 @@ window.DL = window.DL || {};
     render();
     scrollAiChat();
 
-    DL.gemini.generateReply(DL.aiSession, "Let's start our conversation! Please introduce yourself and kick off stage 1.", function (res) {
+    DL.gemini.generateReply(DL.aiSession, initPrompt, function (res) {
       if (!DL.aiSession) return;
       DL.aiSession.loading = false;
       if (res.ok && res.data) {
+        DL.aiSession.error = null;
         DL.aiSession.messages.push({
           role: "model",
           en: res.data.en,
@@ -147,19 +155,24 @@ window.DL = window.DL || {};
         scrollAiChat();
         if (DL.store.state.settings.autoAudio) DL.speech.say(res.data.en);
       } else {
-        toast(res.message || "답변을 불러오지 못했습니다.");
+        DL.aiSession.error = res.message || "답변을 불러오지 못했습니다.";
+        toast(DL.aiSession.error);
         render();
       }
     });
   }
 
-  function sendAiMessage(text) {
+  function sendAiMessage(text, isRetry) {
     if (!DL.aiSession || DL.aiSession.loading) return;
     text = (text || DL.aiSession.draft || "").trim();
     if (!text) return;
 
     DL.aiSession.draft = "";
-    DL.aiSession.messages.push({ role: "user", text: text });
+    DL.aiSession.error = null;
+    DL.aiSession.lastPrompt = text;
+    if (!isRetry) {
+      DL.aiSession.messages.push({ role: "user", text: text });
+    }
     DL.aiSession.loading = true;
     render();
     scrollAiChat();
@@ -168,6 +181,7 @@ window.DL = window.DL || {};
       if (!DL.aiSession) return;
       DL.aiSession.loading = false;
       if (res.ok && res.data) {
+        DL.aiSession.error = null;
         DL.aiSession.messages.push({
           role: "model",
           en: res.data.en,
@@ -180,7 +194,8 @@ window.DL = window.DL || {};
         scrollAiChat();
         if (DL.store.state.settings.autoAudio) DL.speech.say(res.data.en);
       } else {
-        toast(res.message || "Gemini 응답 실패");
+        DL.aiSession.error = res.message || "Gemini 응답 실패";
+        toast(DL.aiSession.error);
         render();
       }
     });
@@ -332,6 +347,48 @@ window.DL = window.DL || {};
         startAiSession(ds.id);
         return;
 
+      case "ai:start-custom": {
+        var topicInp = document.getElementById("aiCustomTopic");
+        var topic = (topicInp && topicInp.value || "").trim();
+        if (!topic) { toast("대화할 주제를 입력해 주세요."); if (topicInp) topicInp.focus(); return; }
+        startAiSession(DL.gemini.createCustomScenario(topic));
+        return;
+      }
+
+      case "ai:retry": {
+        if (!DL.aiSession || DL.aiSession.loading) return;
+        var hasMsgs = DL.aiSession.messages.length > 0;
+        if (!hasMsgs) {
+          startAiSession(DL.aiSession.scenario);
+        } else {
+          sendAiMessage(DL.aiSession.lastPrompt, true);
+        }
+        return;
+      }
+
+      case "ai:save-word": {
+        var msgIdx = +ds.idx;
+        var targetMsg = DL.aiSession && DL.aiSession.messages && DL.aiSession.messages[msgIdx];
+        if (!targetMsg) return;
+        var saved = DL.store.saveCustomWord({
+          en: targetMsg.en,
+          ko: targetMsg.ko || targetMsg.correction,
+          unitTitle: DL.aiSession.scenario && DL.aiSession.scenario.title,
+          unitEmoji: DL.aiSession.scenario && DL.aiSession.scenario.emoji
+        });
+        if (saved) {
+          targetMsg.savedWord = true;
+          toast("⭐ 단어장과 복습 목록에 저장했어요!");
+          render();
+        }
+        return;
+      }
+
+      case "ai:view-history":
+        DL.ui.modal = { type: "aiHistory", recordId: ds.id };
+        render();
+        return;
+
       case "ai:send":
         sendAiMessage();
         return;
@@ -381,10 +438,11 @@ window.DL = window.DL || {};
 
       case "ai:finish": {
         var count = DL.aiSession ? DL.aiSession.messages.length : 0;
+        if (DL.aiSession && DL.store.saveAiChatRecord) DL.store.saveAiChatRecord(DL.aiSession);
         DL.aiSession = null;
         DL.store.completeSpeaking({ xp: 25, gems: 5, speaking: count, minutes: 3, aiChat: true });
         DL.speech.sound("complete");
-        toast("AI 프리토킹 완주! +25 XP 🎉");
+        toast("AI 프리토킹 완주! 기록이 저장되었어요 (+25 XP) 🎉");
         DL.ui.screen = "practice";
         render();
         return;
@@ -405,8 +463,13 @@ window.DL = window.DL || {};
       case "ai:save-keys": {
         var ta = document.getElementById("geminiKeyTextarea");
         var val = (ta && ta.value) || "";
-        var keys = val.split(/[\n,;]+/).map(function (k) { return k.trim(); }).filter(Boolean);
+        var keys = [];
+        val.split(/[\n,;]+/).forEach(function (k) {
+          var t = k.trim();
+          if (t && keys.indexOf(t) === -1) keys.push(t);
+        });
         DL.store.setSetting("geminiKeys", keys);
+        DL.ui.geminiTestResults = null;
         DL.ui.modal = null;
         toast(keys.length + "개의 Gemini API 키를 저장했어요.");
         render();
@@ -416,10 +479,40 @@ window.DL = window.DL || {};
       case "ai:test-key": {
         var ta2 = document.getElementById("geminiKeyTextarea");
         var val2 = (ta2 && ta2.value) || "";
-        var keys2 = val2.split(/[\n,;]+/).map(function (k) { return k.trim(); }).filter(Boolean);
+        var keys2 = [];
+        val2.split(/[\n,;]+/).forEach(function (k) {
+          var t = k.trim();
+          if (t && keys2.indexOf(t) === -1) keys2.push(t);
+        });
         if (!keys2.length) { toast("테스트할 키가 없습니다."); return; }
-        toast("첫 번째 키 테스트 중…");
-        DL.gemini.testKey(keys2[0], function (ok, msg) { toast(msg); });
+        var box = document.getElementById("geminiTestResult");
+        if (box) {
+          box.style.display = "block";
+          box.innerHTML = '<div style="font-weight:800;color:var(--text-soft)">⏳ ' + keys2.length + '개의 API 키를 순서대로 테스트하는 중…</div>';
+        }
+        toast(keys2.length + "개의 키 테스트 중…");
+        DL.gemini.testAllKeys(keys2, function (results) {
+          DL.ui.geminiTestResults = results;
+          var okCount = results.filter(function (r) { return r.ok; }).length;
+          var boxNow = document.getElementById("geminiTestResult");
+          if (boxNow) {
+            boxNow.style.display = "block";
+            boxNow.innerHTML = results.map(function (r) {
+              var color = r.ok ? "#16a34a" : "#ef4444";
+              var iconMark = r.ok ? "✅" : "❌";
+              return '<div style="padding:3px 0;color:' + color + ';font-weight:700">' +
+                iconMark + ' 키 #' + (r.index + 1) + ' (<code>' + r.masked + '</code>): ' +
+                String(r.message).replace(/</g, "&lt;") + '</div>';
+            }).join("");
+          }
+          if (okCount === results.length) {
+            toast("✅ " + okCount + "개 키 모두 정상 동작을 확인했어요!");
+          } else if (okCount > 0) {
+            toast("⚠️ " + results.length + "개 중 " + okCount + "개 키만 정상입니다.");
+          } else {
+            toast("❌ 모든 키 테스트에 실패했습니다. 아래 상세 내용을 확인하세요.");
+          }
+        });
         return;
       }
 
@@ -537,7 +630,7 @@ window.DL = window.DL || {};
         return;
 
       case "profile:export": {
-        var backup = JSON.stringify(DL.store.exportData(), null, 2);
+        var backup = JSON.stringify(DL.store.exportData(false), null, 2);
         var blob = new Blob([backup], { type: "application/json" });
         var url = URL.createObjectURL(blob);
         var link = document.createElement("a");
@@ -547,7 +640,7 @@ window.DL = window.DL || {};
         link.click();
         link.remove();
         setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
-        toast("학습 기록을 파일로 저장했어요.");
+        toast("학습 기록을 저장했어요. (API 키는 보안상 제외됨)");
         return;
       }
 
@@ -571,6 +664,20 @@ window.DL = window.DL || {};
     handle(action, el.dataset, el);
   });
 
+  var vocabSearchTimer = null;
+
+  function applyVocabSearch(el) {
+    DL.ui.vocab = DL.ui.vocab || { query: "", filter: "all", limit: 30 };
+    DL.ui.vocab.query = el.value;
+    var pos = el.selectionStart;
+    render();
+    var inputAgain = document.querySelector('[data-input="vocab-search"]');
+    if (inputAgain) {
+      inputAgain.focus();
+      try { inputAgain.setSelectionRange(pos, pos); } catch (_) {}
+    }
+  }
+
   document.addEventListener("input", function (e) {
     var el = e.target;
     if (!el || !el.getAttribute) return;
@@ -585,15 +692,9 @@ window.DL = window.DL || {};
       return;
     }
     if (kind === "vocab-search") {
-      DL.ui.vocab = DL.ui.vocab || { query: "", filter: "all", limit: 30 };
-      DL.ui.vocab.query = el.value;
-      var pos = el.selectionStart;
-      render();
-      var inputAgain = document.querySelector('[data-input="vocab-search"]');
-      if (inputAgain) {
-        inputAgain.focus();
-        try { inputAgain.setSelectionRange(pos, pos); } catch (_) {}
-      }
+      if (e.isComposing) return;
+      clearTimeout(vocabSearchTimer);
+      vocabSearchTimer = setTimeout(function () { applyVocabSearch(el); }, 180);
       return;
     }
     if (kind === "setting-rate") {
@@ -606,6 +707,14 @@ window.DL = window.DL || {};
     if (kind === "ai-draft") {
       if (DL.aiSession) DL.aiSession.draft = el.value;
       return;
+    }
+  });
+
+  document.addEventListener("compositionend", function (e) {
+    var el = e.target;
+    if (el && el.getAttribute && el.getAttribute("data-input") === "vocab-search") {
+      clearTimeout(vocabSearchTimer);
+      vocabSearchTimer = setTimeout(function () { applyVocabSearch(el); }, 50);
     }
   });
 
@@ -681,8 +790,14 @@ window.DL = window.DL || {};
       return;
     }
 
+    if (DL.ui.screen === "practice" && e.target && e.target.id === "aiCustomTopic" && e.key === "Enter" && !e.isComposing && !DL.ui.modal) {
+      e.preventDefault();
+      handle("ai:start-custom", {});
+      return;
+    }
+
     if (DL.ui.screen === "aichat") {
-      if (e.key === "Enter" && !e.shiftKey) {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !DL.ui.modal) {
         e.preventDefault();
         sendAiMessage();
       }

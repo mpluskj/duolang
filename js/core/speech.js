@@ -156,38 +156,90 @@ DL.speech = (function () {
     }, 45);
   }
 
+  function splitTtsChunks(text, maxLen) {
+    maxLen = maxLen || 220;
+    if (text.length <= maxLen) return [text];
+    var sentences = text.split(/([.!?]+(?:\s+|$))/);
+    var chunks = [];
+    var buf = "";
+    for (var i = 0; i < sentences.length; i++) {
+      var part = sentences[i];
+      if (!part) continue;
+      if ((buf + part).trim().length <= maxLen) {
+        buf += part;
+      } else {
+        if (buf.trim()) chunks.push(buf.trim());
+        if (part.trim().length > maxLen) {
+          var words = part.trim().split(/\s+/);
+          var wBuf = "";
+          for (var j = 0; j < words.length; j++) {
+            if (((wBuf ? wBuf + " " : "") + words[j]).length <= maxLen) {
+              wBuf = (wBuf ? wBuf + " " : "") + words[j];
+            } else {
+              if (wBuf) chunks.push(wBuf);
+              wBuf = words[j];
+            }
+          }
+          buf = wBuf ? wBuf + " " : "";
+        } else {
+          buf = part;
+        }
+      }
+    }
+    if (buf.trim()) chunks.push(buf.trim());
+    return chunks.length ? chunks : [text.slice(0, maxLen)];
+  }
+
   function speakOnline(clean, opts, token) {
     if (!onlineAvailable()) return false;
     stopOnline();
     var rate = Math.max(0.6, Math.min(1.4, opts.rate || (DL.store && DL.store.state.settings.rate) || 0.95));
-    var url = "/api/tts?lang=en&speed=1&text=" + encodeURIComponent(clean);
-    var audio = new Audio(url);
-    onlineAudio = audio;
-    audio.preload = "auto";
-    try {
-      audio.preservesPitch = true;
-      audio.webkitPreservesPitch = true;
-      audio.playbackRate = rate;
-    } catch (e) {}
-    var settled = false;
-    function fallback() {
-      if (settled || token !== sayToken) return;
-      settled = true;
-      if (onlineAudio === audio) onlineAudio = null;
-      speakDevice(clean, opts, token);
+    var chunks = splitTtsChunks(clean, 220);
+    var idx = 0;
+
+    function playNext() {
+      if (token !== sayToken) return;
+      if (idx >= chunks.length) {
+        if (opts.onend) opts.onend();
+        return;
+      }
+      var chunk = chunks[idx];
+      var url = "/api/tts?lang=en&speed=1&text=" + encodeURIComponent(chunk);
+      var audio = new Audio(url);
+      onlineAudio = audio;
+      audio.preload = "auto";
+      try {
+        audio.preservesPitch = true;
+        audio.webkitPreservesPitch = true;
+        audio.playbackRate = rate;
+      } catch (e) {}
+      var settled = false;
+      function fallback() {
+        if (settled || token !== sayToken) return;
+        settled = true;
+        if (onlineAudio === audio) onlineAudio = null;
+        if (idx === 0) {
+          speakDevice(clean, opts, token);
+        } else {
+          speakDevice(chunks.slice(idx).join(" "), opts, token);
+        }
+      }
+      audio.onended = function () {
+        settled = true;
+        if (onlineAudio === audio) onlineAudio = null;
+        idx++;
+        playNext();
+      };
+      audio.onerror = fallback;
+      try {
+        var p = audio.play();
+        if (p && p.catch) p.catch(fallback);
+      } catch (e) {
+        fallback();
+      }
     }
-    audio.onended = function () {
-      settled = true;
-      if (onlineAudio === audio) onlineAudio = null;
-      if (opts.onend) opts.onend();
-    };
-    audio.onerror = fallback;
-    try {
-      var p = audio.play();
-      if (p && p.catch) p.catch(fallback);
-    } catch (e) {
-      fallback();
-    }
+
+    playNext();
     return true;
   }
 
@@ -567,7 +619,7 @@ DL.speech = (function () {
   return {
     available: available, say: say, stop: stop, canListen: canListen, needsHttps: needsHttps,
     listen: listen, stopListening: stopListening, isListening: isListening,
-    playUserVoice: playUserVoice, hasUserVoice: hasUserVoice,
+    playUserVoice: playUserVoice, hasUserVoice: hasUserVoice, splitTtsChunks: splitTtsChunks,
     similarity: similarity, compareWords: compareWords, normalize: normalize, sound: sound,
     voiceOptions: voiceOptions, bestVoiceLabel: bestVoiceLabel,
     onlineAvailable: onlineAvailable, ONLINE_URI: ONLINE_URI, unlockAudio: unlockAudio

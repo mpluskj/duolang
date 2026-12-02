@@ -2,7 +2,8 @@
 window.DL = window.DL || {};
 
 DL.gemini = (function () {
-  var DEFAULT_MODEL = "gemini-1.5-flash";
+  var MODEL_CANDIDATES = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-flash-latest"];
+  var activeModel = MODEL_CANDIDATES[0];
   var API_BASE = "https://generativelanguage.googleapis.com/v1beta/models/";
 
   var activeKeyIndex = 0;
@@ -102,18 +103,109 @@ DL.gemini = (function () {
     }
   ];
 
+  function getAdaptiveContext() {
+    var level = (DL.store && DL.store.state && DL.store.state.profile && DL.store.state.profile.level) || "beginner";
+    var pos = null;
+    if (DL.store && DL.store.currentPosition && DL.levelLessons) {
+      try { pos = DL.store.currentPosition(level); } catch (e) { pos = null; }
+    }
+    var unit = pos && pos.unit ? pos.unit : null;
+
+    var unitPatterns = [];
+    if (unit) {
+      (unit.patterns || []).slice(0, 4).forEach(function (p) {
+        if (p && p[0]) unitPatterns.push({ en: p[0], ko: p[1] || "" });
+      });
+      if (unitPatterns.length < 4) {
+        (unit.vocab || []).slice(0, 4 - unitPatterns.length).forEach(function (v) {
+          if (v && v.en) unitPatterns.push({ en: v.en, ko: v.ko || "" });
+        });
+      }
+    }
+
+    var reviewTargets = [];
+    var seen = {};
+    if (DL.store && DL.store.weakWords) {
+      DL.store.weakWords(5).forEach(function (w) {
+        var k = String(w.en || "").toLowerCase();
+        if (k && !seen[k]) { seen[k] = 1; reviewTargets.push({ en: w.en, ko: w.ko || "" }); }
+      });
+    }
+    if (DL.store && DL.store.dueWords) {
+      DL.store.dueWords(6).forEach(function (w) {
+        var k = String(w.en || "").toLowerCase();
+        if (k && !seen[k] && reviewTargets.length < 6) {
+          seen[k] = 1;
+          reviewTargets.push({ en: w.en, ko: w.ko || "" });
+        }
+      });
+    }
+
+    return {
+      level: level,
+      unit: unit,
+      unitPatterns: unitPatterns,
+      reviewTargets: reviewTargets
+    };
+  }
+
+  function createAdaptiveScenario(mode) {
+    var ctx = getAdaptiveContext();
+    var unitTitle = ctx.unit ? ("Unit " + ctx.unit.no + " · " + ctx.unit.title) : "현재 학습 유닛";
+
+    if (mode === "review-focus") {
+      var targets = ctx.reviewTargets.length ? ctx.reviewTargets : ctx.unitPatterns;
+      return {
+        id: "review-focus",
+        emoji: "🔁",
+        title: "복습 · 약점 표현 실전 회화",
+        desc: ctx.reviewTargets.length
+          ? "오늘 복습이 필요하거나 자주 틀린 표현 " + targets.length + "개를 실제 대화로 복습해요."
+          : "아직 오답이 없어 현재 유닛의 핵심 표현으로 실전 복습을 진행해요.",
+        role: "Adaptive Review Coach (Claire)",
+        stageGoal: "복습/약점 표현을 자연스러운 문장 속에서 직접 말해 보기",
+        targetExpressions: targets.slice(0, 5)
+      };
+    }
+
+    return {
+      id: "unit-focus",
+      emoji: "🎯",
+      title: unitTitle + " 맞춤 회화",
+      desc: "지금 배우고 있는 과정(" + unitTitle + ")의 핵심 패턴을 AI와 바로 연습해요.",
+      role: "Curriculum Conversation Coach (Emma) for " + unitTitle,
+      stageGoal: "현재 유닛의 핵심 패턴을 대화에 자연스럽게 적용하기",
+      targetExpressions: ctx.unitPatterns.slice(0, 5)
+    };
+  }
+
   function buildSystemInstruction(scenario, level) {
     var lvlDesc = level === "beginner" ? "A1-A2 (Use simple, clear sentences with friendly vocabulary. Keep responses under 2-3 sentences.)"
       : level === "intermediate" ? "B1-B2 (Use natural conversational idioms and compound sentences. 3-4 sentences.)"
       : "C1 (Use sophisticated vocabulary, natural transitions, and authentic nuances.)";
 
+    var ctx = getAdaptiveContext();
+    var targets = (scenario.targetExpressions && scenario.targetExpressions.length)
+      ? scenario.targetExpressions
+      : ctx.unitPatterns.slice(0, 3);
+
+    var targetBlock = targets.length
+      ? "\nTARGET EXPRESSIONS FOR THIS LEARNER (Weave situations where the learner can naturally practice these, and gently praise or reinforce when they use them):\n" +
+        targets.map(function (t) { return "- \"" + t.en + "\"" + (t.ko ? " (" + t.ko + ")" : ""); }).join("\n") + "\n"
+      : "";
+
+    var unitNote = ctx.unit
+      ? "Current Curriculum Unit: Unit " + ctx.unit.no + " (" + ctx.unit.title + ", " + (ctx.unit.cefr || "") + ").\n"
+      : "";
+
     return "You are DuoLang AI Tutor, an encouraging and world-class English conversation partner. " +
       "Role: " + scenario.role + " in topic '" + scenario.title + "'. " +
-      "Learner's English Level: " + lvlDesc + ".\n\n" +
+      "Learner's English Level: " + lvlDesc + ".\n" +
+      unitNote + targetBlock + "\n" +
       "CRITICAL RESPONSE FORMAT RULES (Follow STRICTLY):\n" +
       "1. Respond in natural, warm spoken English matching the learner's level.\n" +
       "2. Advance the conversation according to the current stage (1: Warmup -> 2: Topic -> 3: Twist/Challenge -> 4: Wrap-up).\n" +
-      "3. If the user made notable grammar/vocabulary mistakes or could say something much more naturally, provide a brief tip in JSON block at the very end.\n" +
+      "3. If the user made notable grammar/vocabulary mistakes or could say something much more naturally, provide a brief tip in the 'correction' field.\n" +
       "4. Format your entire output as valid JSON:\n" +
       "{\n" +
       '  "en": "Your spoken English reply here",\n' +
@@ -124,7 +216,59 @@ DL.gemini = (function () {
       "}";
   }
 
-  /* Core API Request with Auto-rotation */
+  function extractErrorMessage(res) {
+    return res.json()
+      .then(function (body) {
+        var msg = body && body.error && body.error.message;
+        return msg ? ("HTTP " + res.status + " (" + msg + ")") : ("HTTP " + res.status);
+      })
+      .catch(function () {
+        return "HTTP " + res.status;
+      });
+  }
+
+  function discoverFlashModel(key) {
+    var url = "https://generativelanguage.googleapis.com/v1beta/models?key=" + encodeURIComponent(key);
+    return fetch(url)
+      .then(function (res) {
+        if (!res.ok) return null;
+        return res.json();
+      })
+      .then(function (data) {
+        if (!data || !Array.isArray(data.models)) return null;
+        var candidates = data.models.filter(function (m) {
+          var methods = m.supportedGenerationMethods || [];
+          return methods.indexOf("generateContent") >= 0 && m.name;
+        }).map(function (m) {
+          return m.name.replace(/^models\//, "");
+        });
+        if (!candidates.length) return null;
+        var preferred = candidates.filter(function (n) { return /flash-lite/i.test(n); })[0]
+          || candidates.filter(function (n) { return /flash/i.test(n); })[0]
+          || candidates.filter(function (n) { return /^gemini-/i.test(n); })[0]
+          || candidates[0];
+        return preferred || null;
+      })
+      .catch(function () { return null; });
+  }
+
+  function requestGenerate(key, model, payload) {
+    var url = API_BASE + encodeURIComponent(model) + ":generateContent?key=" + encodeURIComponent(key);
+    return fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    }).then(function (res) {
+      if (res.ok) return res.json();
+      return extractErrorMessage(res).then(function (msg) {
+        var err = new Error(msg);
+        err.status = res.status;
+        throw err;
+      });
+    });
+  }
+
+  /* Core API Request with Auto-rotation & Model Fallback */
   function generateReply(session, userMessage, cb) {
     var keys = getKeys();
     if (!keys.length) {
@@ -135,133 +279,207 @@ DL.gemini = (function () {
     var level = (DL.store && DL.store.state.profile.level) || "beginner";
     var systemPrompt = buildSystemInstruction(session.scenario, level);
 
-    // Append user message to history
-    session.history.push({ role: "user", parts: [{ text: userMessage }] });
-
-    // Format contents for Gemini REST API
     var contents = session.history.map(function (h) {
       return {
         role: h.role === "user" ? "user" : "model",
         parts: h.parts
       };
     });
+    contents.push({ role: "user", parts: [{ text: userMessage }] });
 
-    var attempt = 0;
-    var maxAttempts = keys.length;
+    var payload = {
+      contents: contents,
+      systemInstruction: {
+        parts: [{ text: systemPrompt }]
+      },
+      generationConfig: {
+        temperature: 0.7,
+        responseMimeType: "application/json"
+      }
+    };
+
+    var keyAttempts = 0;
+    var maxKeyAttempts = keys.length;
+    var modelQueue = [activeModel].concat(MODEL_CANDIDATES.filter(function (m) { return m !== activeModel; }));
+    var modelIdx = 0;
+    var discoveredTried = false;
 
     function trySend() {
       var currentKey = getActiveKey();
-      var url = API_BASE + DEFAULT_MODEL + ":generateContent?key=" + encodeURIComponent(currentKey);
+      var currentModel = modelQueue[modelIdx] || activeModel;
 
-      var payload = {
-        contents: contents,
-        systemInstruction: {
-          parts: [{ text: systemPrompt }]
-        },
-        generationConfig: {
-          temperature: 0.7,
-          responseMimeType: "application/json"
-        }
-      };
+      requestGenerate(currentKey, currentModel, payload)
+        .then(function (data) {
+          activeModel = currentModel;
+          var tokenCount = data.usageMetadata ? data.usageMetadata.totalTokenCount : 0;
+          recordUsage(currentKey, tokenCount, false);
 
-      fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      })
-      .then(function (res) {
-        if (res.status === 429 || res.status === 403) {
-          // Quota exceeded or permission issue -> rotate
+          var candidate = data.candidates && data.candidates[0];
+          var text = candidate && candidate.content && candidate.content.parts && candidate.content.parts[0] && candidate.content.parts[0].text;
+          if (!text) throw new Error("Gemini로부터 응답을 받지 못했습니다.");
+
+          var parsed;
+          try {
+            parsed = JSON.parse(text);
+          } catch (e) {
+            parsed = {
+              en: text,
+              ko: "번역을 생성하지 못했습니다.",
+              correction: null,
+              suggestedReplies: [],
+              stage: session.stage || 1
+            };
+          }
+
+          // Commit both turns to session history only on success
+          session.history.push({ role: "user", parts: [{ text: userMessage }] });
+          session.history.push({ role: "model", parts: [{ text: text }] });
+          if (parsed.stage) session.stage = Math.max(session.stage || 1, parsed.stage);
+
+          if (cb) cb({ ok: true, data: parsed, tokenCount: tokenCount, keyIndex: activeKeyIndex, model: currentModel });
+        })
+        .catch(function (err) {
+          var status = err && err.status;
+
+          // 404: Model not found -> try next fallback model or discover active model
+          if (status === 404) {
+            if (modelIdx + 1 < modelQueue.length) {
+              modelIdx++;
+              trySend();
+              return;
+            }
+            if (!discoveredTried) {
+              discoveredTried = true;
+              discoverFlashModel(currentKey).then(function (found) {
+                if (found && modelQueue.indexOf(found) === -1) {
+                  modelQueue.push(found);
+                  modelIdx = modelQueue.length - 1;
+                  trySend();
+                } else {
+                  recordUsage(currentKey, 0, true);
+                  if (cb) cb({ error: "model_not_found", message: "사용 가능한 Gemini 모델을 찾지 못했습니다: " + err.message });
+                }
+              });
+              return;
+            }
+          }
+
           recordUsage(currentKey, 0, true);
-          var rot = rotateKey();
-          attempt++;
-          if (attempt < maxAttempts && rot) {
-            if (DL.toast) DL.toast("⚡ API 키 #" + (rot.prevIndex + 1) + " 쿼터 소진 → #" + (rot.newIndex + 1) + "키로 자동 전환!");
+          keyAttempts++;
+          if (keyAttempts < maxKeyAttempts && keys.length > 1) {
+            var rot = rotateKey();
+            if (rot && DL.toast) {
+              var reason = (status === 429 || status === 403) ? "쿼터/권한 문제" : "오류 발생";
+              DL.toast("⚡ API 키 #" + (rot.prevIndex + 1) + " " + reason + " → #" + (rot.newIndex + 1) + "키로 자동 전환!");
+            }
             trySend();
             return;
-          } else {
-            throw new Error("모든 API 키의 쿼터가 소진되었거나 유효하지 않습니다.");
           }
-        }
-        if (!res.ok) {
-          throw new Error("Gemini API 오류 (HTTP " + res.status + ")");
-        }
-        return res.json();
-      })
-      .then(function (data) {
-        var tokenCount = data.usageMetadata ? data.usageMetadata.totalTokenCount : 0;
-        recordUsage(currentKey, tokenCount, false);
 
-        var candidate = data.candidates && data.candidates[0];
-        var text = candidate && candidate.content && candidate.content.parts && candidate.content.parts[0] && candidate.content.parts[0].text;
-        if (!text) throw new Error("Gemini로부터 응답을 받지 못했습니다.");
-
-        var parsed;
-        try {
-          parsed = JSON.parse(text);
-        } catch (e) {
-          parsed = {
-            en: text,
-            ko: "번역을 생성하지 못했습니다.",
-            correction: null,
-            suggestedReplies: [],
-            stage: session.stage || 1
-          };
-        }
-
-        // Add model reply to session history
-        session.history.push({ role: "model", parts: [{ text: text }] });
-        if (parsed.stage) session.stage = Math.max(session.stage || 1, parsed.stage);
-
-        if (cb) cb({ ok: true, data: parsed, tokenCount: tokenCount, keyIndex: activeKeyIndex });
-      })
-      .catch(function (err) {
-        attempt++;
-        if (attempt < maxAttempts && keys.length > 1) {
-          var rot = rotateKey();
-          if (rot && DL.toast) DL.toast("⚠️ 오류 발생 → 다음 API 키(#" + (rot.newIndex + 1) + ")로 재시도합니다.");
-          trySend();
-        } else {
-          if (cb) cb({ error: "request_failed", message: err.message || "요청에 실패했습니다." });
-        }
-      });
+          var finalMsg = (status === 429 || status === 403)
+            ? "모든 API 키의 쿼터가 소진되었거나 유효하지 않습니다."
+            : (err && err.message ? "Gemini API 오류 (" + err.message + ")" : "요청에 실패했습니다.");
+          if (cb) cb({ error: "request_failed", message: finalMsg });
+        });
     }
 
     trySend();
   }
 
-  /* Test an API key */
+  /* Test a single API key (with automatic 404 model fallback) */
   function testKey(key, cb) {
     if (!key) { if (cb) cb(false, "키를 입력해 주세요."); return; }
-    var url = API_BASE + DEFAULT_MODEL + ":generateContent?key=" + encodeURIComponent(key);
-    fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: "Hello! Answer with 'OK' only." }] }]
-      })
-    })
-    .then(function (res) {
-      if (res.ok) return res.json();
-      throw new Error("HTTP " + res.status);
-    })
-    .then(function () {
-      if (cb) cb(true, "유효한 API 키입니다! 정상 동작을 확인했어요.");
-    })
-    .catch(function (err) {
-      if (cb) cb(false, "키 확인 실패: " + err.message);
-    });
+    var testPayload = {
+      contents: [{ role: "user", parts: [{ text: "Hello! Answer with 'OK' only." }] }]
+    };
+    var queue = [activeModel].concat(MODEL_CANDIDATES.filter(function (m) { return m !== activeModel; }));
+    var idx = 0;
+    var discovered = false;
+
+    function attempt() {
+      var model = queue[idx];
+      requestGenerate(key, model, testPayload)
+        .then(function () {
+          activeModel = model;
+          if (cb) cb(true, "유효한 API 키입니다! (" + model + ")", model);
+        })
+        .catch(function (err) {
+          if (err && err.status === 404) {
+            if (idx + 1 < queue.length) {
+              idx++;
+              attempt();
+              return;
+            }
+            if (!discovered) {
+              discovered = true;
+              discoverFlashModel(key).then(function (found) {
+                if (found && queue.indexOf(found) === -1) {
+                  queue.push(found);
+                  idx = queue.length - 1;
+                  attempt();
+                } else {
+                  if (cb) cb(false, "키 확인 실패: " + (err.message || "HTTP 404"));
+                }
+              });
+              return;
+            }
+          }
+          if (cb) cb(false, "키 확인 실패: " + (err && err.message ? err.message : "요청 실패"));
+        });
+    }
+
+    attempt();
+  }
+
+  /* Test multiple API keys sequentially */
+  function testAllKeys(keys, cb) {
+    var list = Array.isArray(keys) ? keys.filter(Boolean) : [];
+    if (!list.length) { if (cb) cb([]); return; }
+    var results = [];
+    var i = 0;
+    function next() {
+      if (i >= list.length) {
+        if (cb) cb(results);
+        return;
+      }
+      var k = list[i];
+      var masked = k.length > 8 ? (k.slice(0, 4) + "..." + k.slice(-4)) : k;
+      testKey(k, function (ok, msg, model) {
+        results.push({ index: i, masked: masked, ok: ok, message: msg, model: model || null });
+        i++;
+        next();
+      });
+    }
+    next();
+  }
+
+  function createCustomScenario(topic) {
+    var clean = String(topic || "").trim() || "자유 영어 회화";
+    return {
+      id: "custom-" + Date.now().toString(36),
+      emoji: "✨",
+      title: clean,
+      desc: "사용자가 직접 지정한 맞춤 주제 프리토킹",
+      role: "Native English Tutor & Roleplay Partner (Mia) tailored to: " + clean,
+      stageGoal: clean + " 상황에서 자연스럽게 의사소통하기"
+    };
   }
 
   return {
     getKeys: getKeys,
     hasKey: hasKey,
     getActiveKey: getActiveKey,
+    getActiveModel: function () { return activeModel; },
     rotateKey: rotateKey,
     getStats: getStats,
     STAGES: STAGES,
     SCENARIOS: SCENARIOS,
+    getAdaptiveContext: getAdaptiveContext,
+    createAdaptiveScenario: createAdaptiveScenario,
+    createCustomScenario: createCustomScenario,
+    buildSystemInstruction: buildSystemInstruction,
     generateReply: generateReply,
-    testKey: testKey
+    testKey: testKey,
+    testAllKeys: testAllKeys
   };
 })();

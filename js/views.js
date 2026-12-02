@@ -442,6 +442,38 @@ DL.views = (function () {
     var hasKeys = DL.gemini && DL.gemini.hasKey();
     var keyCount = DL.gemini ? DL.gemini.getKeys().length : 0;
     var scenarios = DL.gemini ? DL.gemini.SCENARIOS : [];
+    var adaptiveCtx = DL.gemini && DL.gemini.getAdaptiveContext ? DL.gemini.getAdaptiveContext() : null;
+    var unitScen = DL.gemini && DL.gemini.createAdaptiveScenario ? DL.gemini.createAdaptiveScenario("unit-focus") : null;
+    var reviewScen = DL.gemini && DL.gemini.createAdaptiveScenario ? DL.gemini.createAdaptiveScenario("review-focus") : null;
+    var lvlInfo = adaptiveCtx && DL.levelInfo ? DL.levelInfo(adaptiveCtx.level) : { name: "초급", cefr: "A1-A2" };
+    var unitLabel = adaptiveCtx && adaptiveCtx.unit ? ("Unit " + adaptiveCtx.unit.no + " · " + adaptiveCtx.unit.title) : "진행 중";
+
+    function adaptiveCardHTML(scen, badgeText, accentColor) {
+      if (!scen) return "";
+      var previewChips = (scen.targetExpressions || []).slice(0, 3).map(function (t) {
+        return '<span class="pill-badge" style="background:var(--bg-soft)">' + esc(t.en) + '</span>';
+      }).join("");
+      return '<button class="ai-scen-card" style="border-color:' + accentColor + ';background:linear-gradient(135deg, rgba(139,92,246,0.06), rgba(28,176,246,0.05))" data-action="ai:start" data-id="' + scen.id + '">' +
+        '<div style="font-size:26px;flex:none">' + scen.emoji + '</div>' +
+        '<div style="flex:1"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
+        '<span class="pill-badge" style="background:' + accentColor + ';color:#fff">' + esc(badgeText) + '</span>' +
+        '<span style="font-size:15px;font-weight:900;color:var(--text)">' + esc(scen.title) + '</span></div>' +
+        '<div style="font-size:12px;font-weight:700;color:var(--text-soft);margin-top:3px">' + esc(scen.desc) + '</div>' +
+        (previewChips ? '<div style="display:flex;align-items:center;gap:6px;margin-top:8px;flex-wrap:wrap">' + previewChips + '</div>' : '') +
+        '</div>' + icon("arrow") + '</button>';
+    }
+
+    var adaptiveGridHTML = (unitScen || reviewScen)
+      ? '<div style="margin-top:14px">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px">' +
+        '<span style="font-size:12.5px;font-weight:900;color:var(--text)">✨ 내 레벨 · 진도 · 복습 맞춤 회화</span>' +
+        '<button class="btn ghost sm" style="font-size:11.5px;padding:3px 9px" data-action="level:modal">현재: ' + esc(lvlInfo.name) + ' (' + esc(lvlInfo.cefr || "") + ') · ' + esc(unitLabel) + ' ▾</button>' +
+        '</div>' +
+        '<div class="ai-scenario-grid">' +
+        adaptiveCardHTML(unitScen, "현재 진도 맞춤", "#8b5cf6") +
+        adaptiveCardHTML(reviewScen, "복습·약점 집중", "#0ea5e9") +
+        '</div></div>'
+      : '';
 
     var scenCardsHTML = scenarios.map(function (scen) {
       return '<button class="ai-scen-card" data-action="ai:start" data-id="' + scen.id + '">' +
@@ -454,6 +486,18 @@ DL.views = (function () {
         '</div></div>' +
         icon("arrow") + '</button>';
     }).join("");
+
+    var aiHistory = DL.store.getAiHistory ? DL.store.getAiHistory() : [];
+    var historyHTML = aiHistory.length
+      ? '<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">' +
+        '<div style="font-size:12px;font-weight:800;color:var(--text-soft);margin-bottom:8px">🕘 최근 프리토킹 기록</div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+        aiHistory.slice(0, 4).map(function (rec) {
+          return '<button class="btn ghost sm" data-action="ai:view-history" data-id="' + esc(rec.id) + '">' +
+            esc(rec.emoji || "🤖") + " " + esc(rec.title) + ' <span style="opacity:.65;font-weight:600">(' + esc(rec.date || "") + ')</span></button>';
+        }).join("") +
+        '</div></div>'
+      : '';
 
     return '<section class="section-block">' +
       '<div class="ai-banner-card">' +
@@ -469,7 +513,14 @@ DL.views = (function () {
       '</span>' +
       '<button class="btn ghost sm" data-action="ai:key-modal">🔑 키 설정</button>' +
       '</div></div>' +
+      '<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">' +
+      '<input type="text" id="aiCustomTopic" class="ai-text-input" style="flex:1;min-width:200px" placeholder="직접 주제 입력 (예: 미국 병원 접수, 카페 컴플레인, 스타트업 데모...)" />' +
+      '<button class="btn primary sm" style="background:#8b5cf6;border-color:#7c3aed;box-shadow:0 3px 0 #7c3aed" data-action="ai:start-custom">✨ 자유 주제로 시작</button>' +
+      '</div>' +
+      adaptiveGridHTML +
+      '<div style="font-size:12.5px;font-weight:900;color:var(--text);margin:14px 0 6px">🎭 상황별 기본 시나리오</div>' +
       '<div class="ai-scenario-grid">' + scenCardsHTML + '</div>' +
+      historyHTML +
       '</div></section>';
   }
 
@@ -689,6 +740,7 @@ DL.views = (function () {
     if (m.type === "guide") inner = guideModal(m.unitId);
     else if (m.type === "level") inner = levelModal();
     else if (m.type === "geminiKeys") inner = geminiKeysModal();
+    else if (m.type === "aiHistory") inner = aiHistoryModal(m.recordId);
     else if (m.type === "reset") {
       inner = '<div class="modal-top"><div><h2>학습 기록 초기화</h2><p>이 작업은 되돌릴 수 없어요.</p></div>' +
         '<button class="icon-btn" data-action="modal:close" aria-label="닫기">' + icon("close") + "</button></div>" +
@@ -721,11 +773,50 @@ DL.views = (function () {
       '<textarea id="geminiKeyTextarea" class="key-textarea" placeholder="AIzaSy... (첫 번째 키)&#10;AIzaSy... (두 번째 키)&#10;AIzaSy... (세 번째 키)">' + esc(keysText) + '</textarea>' +
       '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;flex-wrap:wrap;gap:8px">' +
       '<a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" style="font-size:12px;font-weight:800;color:#8b5cf6;text-decoration:none">🔗 Google AI Studio에서 무료 키 발급받기 →</a>' +
-      '<button class="btn ghost sm" data-action="ai:test-key">🧪 첫 번째 키 테스트</button>' +
-      '</div></div>' +
+      '<button class="btn ghost sm" data-action="ai:test-key">🧪 전체 키 테스트</button>' +
+      '</div>' +
+      (function () {
+        var res = DL.ui.geminiTestResults;
+        if (!res || !res.length) return '<div id="geminiTestResult" style="margin-top:10px;display:none;background:var(--bg-soft);padding:10px 12px;border-radius:12px;font-size:12px;line-height:1.5"></div>';
+        var rows = res.map(function (r) {
+          var color = r.ok ? "#16a34a" : "#ef4444";
+          var iconMark = r.ok ? "✅" : "❌";
+          return '<div style="padding:3px 0;color:' + color + ';font-weight:700">' +
+            iconMark + ' 키 #' + (r.index + 1) + ' (<code>' + esc(r.masked) + '</code>): ' +
+            esc(r.message) + '</div>';
+        }).join("");
+        return '<div id="geminiTestResult" style="margin-top:10px;display:block;background:var(--bg-soft);padding:10px 12px;border-radius:12px;font-size:12px;line-height:1.5">' + rows + '</div>';
+      })() +
+      '</div>' +
       (statsHTML ? '<div style="margin-top:16px;background:var(--bg-soft);padding:10px 14px;border-radius:12px"><div style="font-size:12px;font-weight:800;color:var(--text-soft);margin-bottom:6px">키별 사용 통계:</div>' + statsHTML + '</div>' : '') +
       '<div class="heart-actions" style="margin-top:16px">' +
       '<button class="btn primary wide big" style="background:#8b5cf6;border-color:#7c3aed;box-shadow:0 4px 0 #7c3aed" data-action="ai:save-keys">저장하기</button>' +
+      '<button class="btn ghost wide" data-action="modal:close">닫기</button></div>';
+  }
+
+  function aiHistoryModal(recordId) {
+    var list = DL.store.getAiHistory ? DL.store.getAiHistory() : [];
+    var rec = list.filter(function (r) { return r.id === recordId; })[0];
+    if (!rec) {
+      return '<div class="modal-top"><div><h2>대화 기록을 찾을 수 없어요</h2></div>' +
+        '<button class="icon-btn" data-action="modal:close" aria-label="닫기">' + icon("close") + '</button></div>';
+    }
+    var rows = (rec.messages || []).map(function (m) {
+      if (m.role === "user") {
+        return '<div style="margin:6px 0;padding:8px 12px;border-radius:12px;background:rgba(28,176,246,0.12);font-size:13px"><b>나:</b> ' + esc(m.text) + '</div>';
+      }
+      return '<div style="margin:6px 0;padding:8px 12px;border-radius:12px;background:var(--bg-soft);font-size:13px">' +
+        '<div><b>AI:</b> ' + esc(m.en) + ' <button class="speak-btn plain" data-action="say" data-text="' + esc(m.en) + '" aria-label="듣기">' + icon("speaker") + '</button></div>' +
+        (m.ko ? '<div style="font-size:12px;color:var(--text-soft);margin-top:3px">' + esc(m.ko) + '</div>' : '') +
+        (m.correction ? '<div style="font-size:12px;color:#8b5cf6;margin-top:4px">💡 ' + esc(m.correction) + '</div>' : '') +
+        '</div>';
+    }).join("");
+
+    return '<div class="modal-top"><div><div class="unit-kicker" style="color:#8b5cf6">' + esc(rec.date || "") + ' · ' + esc(rec.role || "") + '</div>' +
+      '<h2>' + esc(rec.emoji || "🤖") + ' ' + esc(rec.title) + '</h2></div>' +
+      '<button class="icon-btn" data-action="modal:close" aria-label="닫기">' + icon("close") + '</button></div>' +
+      '<div style="max-height:55vh;overflow-y:auto;margin-top:12px;padding-right:4px">' + rows + '</div>' +
+      '<div class="heart-actions" style="margin-top:14px">' +
       '<button class="btn ghost wide" data-action="modal:close">닫기</button></div>';
   }
 
@@ -751,7 +842,9 @@ DL.views = (function () {
           '</div>';
       } else {
         var correctionHTML = msg.correction
-          ? '<div class="correction-box">💡 <b>피드백 팁:</b> ' + esc(msg.correction) + '</div>'
+          ? '<div class="correction-box"><div>💡 <b>피드백 팁:</b> ' + esc(msg.correction) + '</div>' +
+            '<div style="margin-top:6px"><button class="btn ghost sm" style="padding:3px 9px;font-size:11px" data-action="ai:save-word" data-idx="' + idx + '"' +
+            (msg.savedWord ? ' disabled' : '') + '>' + (msg.savedWord ? '✅ 단어장에 저장됨' : '⭐ 단어장에 저장') + '</button></div></div>'
           : '';
         var chipsHTML = (msg.suggestedReplies && msg.suggestedReplies.length)
           ? '<div class="suggested-chips">' + msg.suggestedReplies.map(function (r) {
@@ -784,6 +877,24 @@ DL.views = (function () {
         '</div></div>'
       : '';
 
+    var errorHTML = (!sess.loading && sess.error)
+      ? '<div style="margin:12px auto;max-width:460px;background:var(--bg-card);border:1.5px solid #fca5a5;border-radius:14px;padding:14px 16px;text-align:center">' +
+        '<div style="font-size:13px;font-weight:800;color:#ef4444">⚠️ ' + esc(sess.error) + '</div>' +
+        '<div style="display:flex;gap:8px;justify-content:center;margin-top:10px;flex-wrap:wrap">' +
+        '<button class="btn primary sm" style="background:#8b5cf6;border-color:#7c3aed" data-action="ai:retry">🔄 다시 시도</button>' +
+        '<button class="btn ghost sm" data-action="ai:key-modal">🔑 키 설정 확인</button>' +
+        '</div></div>'
+      : '';
+
+    var targetBarHTML = (scen.targetExpressions && scen.targetExpressions.length)
+      ? '<div style="display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin-top:8px">' +
+        '<span style="font-size:11px;font-weight:800;color:var(--text-soft);align-self:center">🎯 오늘 연습 표현:</span>' +
+        scen.targetExpressions.map(function (t) {
+          return '<button class="suggested-chip" style="font-size:11.5px;padding:4px 9px" data-action="say" data-text="' + esc(t.en) + '" title="' + esc(t.ko || "클릭해 발음 듣기") + '">🔊 ' + esc(t.en) + '</button>';
+        }).join("") +
+        '</div>'
+      : '';
+
     return '<div class="ai-chat-shell">' +
       '<div class="ai-chat-top">' +
       '<button class="lesson-close" data-action="ai:quit" aria-label="나가기">' + icon("close") + '</button>' +
@@ -796,8 +907,9 @@ DL.views = (function () {
       '<div style="font-size:24px">' + scen.emoji + '</div>' +
       '<div style="font-size:16px;font-weight:900;color:var(--text);margin-top:2px">' + esc(scen.title) + '</div>' +
       '<div style="font-size:12px;font-weight:700;color:var(--text-soft);margin-top:2px">파트너: ' + esc(scen.role) + ' · 4단계 프리토킹</div>' +
+      targetBarHTML +
       '</div>' +
-      messagesHTML + loadingHTML +
+      messagesHTML + loadingHTML + errorHTML +
       '</div>' +
 
       '<div class="ai-foot-bar">' +
