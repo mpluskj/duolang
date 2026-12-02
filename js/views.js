@@ -715,20 +715,36 @@ DL.views = (function () {
     var auto = DL.speech.bestVoiceLabel ? DL.speech.bestVoiceLabel() : "브라우저 기본 음성";
     var chosen = s.settings.voiceURI || "";
     var online = DL.speech.onlineAvailable ? DL.speech.onlineAvailable() : false;
+    var hasGemini = DL.speech.geminiAvailable ? DL.speech.geminiAvailable() : false;
+    var geminiVoices = (DL.gemini && DL.gemini.GEMINI_VOICES) || [];
+    var chosenGeminiVoice = s.settings.geminiVoice || "Kore";
+
     var options = '<option value="">✨ 자동 선택 — ' + esc(auto) + "</option>" +
+      (hasGemini ? '<option value="' + esc(DL.speech.GEMINI_URI) + '"' + (chosen === DL.speech.GEMINI_URI ? " selected" : "") + ">🎙️ Gemini AI 스튜디오 원어민 음성 (전체 앱)</option>" : "") +
       '<option value="' + esc(DL.speech.ONLINE_URI) + '"' + (chosen === DL.speech.ONLINE_URI ? " selected" : "") + ">🌐 온라인 자연 음성 · Google</option>" +
       list.map(function (v) {
         return '<option value="' + esc(v.uri) + '"' + (v.uri === chosen ? " selected" : "") + ">" +
           (v.natural ? "✨ " : "") + esc(v.label) + "</option>";
       }).join("");
     var hint;
-    if (!online) hint = "온라인 음성은 node server.js로 실행할 때 사용할 수 있어요. 지금은 기기에 설치된 음성을 사용해요.";
+    if (hasGemini) hint = "AI 프리토킹은 Gemini 스튜디오 원어민 음성이 기본 적용됩니다. 전체 레슨에도 적용하려면 위에서 'Gemini AI 스튜디오 원어민 음성'을 선택하세요.";
+    else if (!online) hint = "온라인 음성은 node server.js로 실행할 때 사용할 수 있어요. 지금은 기기에 설치된 음성을 사용해요.";
     else if (!list.length) hint = "기기에 영어 음성이 없어 온라인 자연 음성을 자동으로 사용해요. 인터넷 연결이 필요해요.";
-    else hint = "기기 음성이 기계적으로 들리면 ‘온라인 자연 음성’을 선택해 보세요. 인터넷 연결이 필요해요. Edge의 Natural 음성도 추천해요.";
+    else hint = "Gemini API 키를 등록하면 AI 스튜디오 원어민 음성도 사용할 수 있어요. 기기 음성이 기계적으로 들리면 ‘온라인 자연 음성’을 선택해 보세요.";
+
+    var geminiVoiceRow = hasGemini
+      ? '<div class="voice-controls" style="margin-top:8px"><select class="voice-select" data-input="gemini-voice" aria-label="Gemini 성우 선택">' +
+        geminiVoices.map(function (gv) {
+          return '<option value="' + esc(gv.id) + '"' + (gv.id === chosenGeminiVoice ? " selected" : "") + ">🎭 Gemini 성우: " + esc(gv.label) + "</option>";
+        }).join("") +
+        '</select></div>'
+      : '';
+
     return '<div class="voice-setting"><div class="s-body"><div class="s-title">목소리</div>' +
       '<div class="s-sub">문장을 읽어 주는 음성을 고르세요.</div></div>' +
-      '<div class="voice-controls"><select class="voice-select" data-input="voice" aria-label="음성 선택"' + (list.length || online ? "" : " disabled") + ">" + options + "</select>" +
+      '<div class="voice-controls"><select class="voice-select" data-input="voice" aria-label="음성 선택"' + (list.length || online || hasGemini ? "" : " disabled") + ">" + options + "</select>" +
       '<button class="btn ghost sm" data-action="setting:voice-preview">미리 듣기</button></div>' +
+      geminiVoiceRow +
       '<div class="voice-note">' + esc(hint) + "</div></div>";
   }
 
@@ -895,10 +911,27 @@ DL.views = (function () {
         '</div>'
       : '';
 
+    var liveBtnStyle = sess.liveVoice
+      ? 'background:#16a34a;color:#fff;border-color:#15803d;font-weight:900'
+      : 'font-weight:800';
+    var liveBannerHTML = '';
+    if (sess.liveVoice) {
+      var liveMsg = sess.loading ? '⏳ AI가 답변을 생각하고 있어요…'
+        : sess.speakingAi ? '🔊 AI가 말하고 있어요… (마이크를 누르면 바로 끼어들어 말할 수 있어요)'
+        : sess.mic === "recording" ? '🎙️ 듣고 있어요! 실제 대화처럼 편하게 영어로 말씀하세요…'
+        : sess.livePaused ? '⏸️ 음성이 감지되지 않아 대기 중이에요. 마이크 버튼을 누르면 다시 시작합니다.'
+        : '📞 실시간 연속 대화 모드 켜짐';
+      var liveBg = sess.mic === "recording" ? 'rgba(239,68,68,0.10);color:#dc2626;border-color:#fca5a5'
+        : sess.speakingAi ? 'rgba(139,92,246,0.12);color:#7c3aed;border-color:#c4b5fd'
+        : 'rgba(22,163,74,0.10);color:#15803d;border-color:#86efac';
+      liveBannerHTML = '<div style="padding:7px 14px;font-size:12px;font-weight:800;text-align:center;border-top:1px solid;background:' + liveBg + '">' + liveMsg + '</div>';
+    }
+
     return '<div class="ai-chat-shell">' +
       '<div class="ai-chat-top">' +
       '<button class="lesson-close" data-action="ai:quit" aria-label="나가기">' + icon("close") + '</button>' +
       stepperHTML +
+      '<button class="rate-badge" style="' + liveBtnStyle + '" data-action="ai:toggle-live" title="AI 답변 후 자동으로 마이크가 켜지는 실시간 대화 모드">' + (sess.liveVoice ? '📞 통화중' : '📞 실시간 대화') + '</button>' +
       '<button class="rate-badge" data-action="setting:rate-cycle" title="배속 변경">⚡ ' + curRate + 'x</button>' +
       '</div>' +
 
@@ -911,7 +944,7 @@ DL.views = (function () {
       '</div>' +
       messagesHTML + loadingHTML + errorHTML +
       '</div>' +
-
+      liveBannerHTML +
       '<div class="ai-foot-bar">' +
       '<div class="ai-input-wrap">' +
       '<button class="mic-btn ' + (sess.mic === "recording" ? "recording" : "") + '" style="width:44px;height:44px;flex:none" data-action="ai:mic" aria-label="음성으로 말하기">' + icon("mic") + '</button>' +

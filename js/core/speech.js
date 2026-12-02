@@ -11,6 +11,7 @@ DL.speech = (function () {
   var onlineAudio = null;
 
   var ONLINE_URI = "__online__";
+  var GEMINI_URI = "__gemini__";
 
   /* Higher score = more natural / better suited for learning English. */
   function voiceScore(v) {
@@ -46,9 +47,14 @@ DL.speech = (function () {
     return voices[0] || null;
   }
 
+  function geminiAvailable() {
+    return !!(typeof Audio !== "undefined" && DL.gemini && DL.gemini.hasKey && DL.gemini.hasKey());
+  }
+
   /* Auto prefers a natural/Google device voice, then the online voice. */
   function engineFor() {
     var chosen = chosenURI();
+    if (chosen === GEMINI_URI) return geminiAvailable() ? "gemini" : (onlineAvailable() ? "online" : "device");
     if (chosen === ONLINE_URI) return "online";
     if (chosen) return "device";
     var top = englishVoices()[0];
@@ -116,6 +122,7 @@ DL.speech = (function () {
 
   function bestVoiceLabel() {
     var chosen = chosenURI();
+    if (chosen === GEMINI_URI) return "Gemini AI 스튜디오 음성";
     if (chosen === ONLINE_URI) return "온라인 자연 음성 · Google";
     var v = pickVoice();
     if (chosen && v) return voiceName(v) + " · " + voiceTag(v);
@@ -136,7 +143,10 @@ DL.speech = (function () {
   }
 
   function speakDevice(clean, opts, token) {
-    if (!synth) return;
+    if (!synth) {
+      if (opts.onend) opts.onend();
+      return;
+    }
     /* A short gap avoids Chrome cutting off the first syllable after cancel(). */
     setTimeout(function () {
       if (token !== sayToken) return;
@@ -147,12 +157,17 @@ DL.speech = (function () {
       u.pitch = opts.pitch || 1;
       u.volume = 1;
       if (v) u.voice = v;
-      if (opts.onend) u.onend = opts.onend;
+      if (opts.onend) {
+        u.onend = opts.onend;
+        u.onerror = opts.onend;
+      }
       if (opts.onstart) u.onstart = opts.onstart;
       try {
         synth.speak(u);
         if (synth.paused) synth.resume();
-      } catch (e) {}
+      } catch (e) {
+        if (opts.onend) opts.onend();
+      }
     }, 45);
   }
 
@@ -243,6 +258,50 @@ DL.speech = (function () {
     return true;
   }
 
+  function speakGemini(clean, opts, token) {
+    if (!geminiAvailable()) return false;
+    stopOnline();
+    var rate = Math.max(0.6, Math.min(1.4, opts.rate || (DL.store && DL.store.state.settings.rate) || 0.95));
+    DL.gemini.synthesizeSpeech(clean, { voice: opts.geminiVoice }, function (res) {
+      if (token !== sayToken) return;
+      if (!res || !res.ok || !res.dataUri) {
+        if (!(onlineAvailable() && speakOnline(clean, opts, token))) {
+          speakDevice(clean, opts, token);
+        }
+        return;
+      }
+      var audio = new Audio(res.dataUri);
+      onlineAudio = audio;
+      try {
+        audio.preservesPitch = true;
+        audio.webkitPreservesPitch = true;
+        audio.playbackRate = rate;
+      } catch (e) {}
+      var settled = false;
+      function fallback() {
+        if (settled || token !== sayToken) return;
+        settled = true;
+        if (onlineAudio === audio) onlineAudio = null;
+        if (!(onlineAvailable() && speakOnline(clean, opts, token))) {
+          speakDevice(clean, opts, token);
+        }
+      }
+      audio.onended = function () {
+        settled = true;
+        if (onlineAudio === audio) onlineAudio = null;
+        if (opts.onend) opts.onend();
+      };
+      audio.onerror = fallback;
+      try {
+        var p = audio.play();
+        if (p && p.catch) p.catch(fallback);
+      } catch (e) {
+        fallback();
+      }
+    });
+    return true;
+  }
+
   function say(text, opts) {
     opts = opts || {};
     if (!text) return;
@@ -252,7 +311,11 @@ DL.speech = (function () {
     try { if (synth) synth.cancel(); } catch (e) {}
     stopOnline();
     stopUserVoice();
-    if (engineFor() === "online" && speakOnline(clean, opts, token)) return;
+    var eng = engineFor();
+    if (eng === "gemini" || (opts.preferGemini && chosenURI() === "" && geminiAvailable())) {
+      if (speakGemini(clean, opts, token)) return;
+    }
+    if (eng === "online" && speakOnline(clean, opts, token)) return;
     speakDevice(clean, opts, token);
   }
 
@@ -622,6 +685,7 @@ DL.speech = (function () {
     playUserVoice: playUserVoice, hasUserVoice: hasUserVoice, splitTtsChunks: splitTtsChunks,
     similarity: similarity, compareWords: compareWords, normalize: normalize, sound: sound,
     voiceOptions: voiceOptions, bestVoiceLabel: bestVoiceLabel,
-    onlineAvailable: onlineAvailable, ONLINE_URI: ONLINE_URI, unlockAudio: unlockAudio
+    onlineAvailable: onlineAvailable, ONLINE_URI: ONLINE_URI,
+    geminiAvailable: geminiAvailable, GEMINI_URI: GEMINI_URI, unlockAudio: unlockAudio
   };
 })();

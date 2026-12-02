@@ -24,7 +24,7 @@ DL.store = (function () {
       lessons: {},
       words: {},
       achievements: {},
-      settings: { sound: true, heartsOn: true, rate: 0.95, theme: "light", autoAudio: true, reduceMotion: false, voiceURI: "", geminiKeys: [] },
+      settings: { sound: true, heartsOn: true, rate: 0.95, theme: "light", autoAudio: true, reduceMotion: false, voiceURI: "", geminiVoice: "Kore", geminiKeys: [] },
       stats: { correct: 0, answered: 0, minutes: 0, speaking: 0, reviews: 0, perfectLessons: 0, lessonsDone: 0, roleplays: 0, rapid: 0, aiChats: 0 },
       aiHistory: []
     };

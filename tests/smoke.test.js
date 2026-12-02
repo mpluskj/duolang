@@ -237,3 +237,54 @@ test("gemini adaptive scenarios reflect current unit progress and weak/review wo
   assert.ok(prompt.includes("B1-B2"));
   assert.ok(prompt.includes("I'd like to reschedule."));
 });
+
+test("gemini synthesizeSpeech returns audio dataUri, rotates on 429, and caches results", async () => {
+  let callCount = 0;
+  const fetchMock = async (url) => {
+    callCount++;
+    if (url.includes("key=KEY1")) {
+      return {
+        ok: false,
+        status: 429,
+        json: async () => ({ error: { message: "Quota exceeded" } })
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        usageMetadata: { totalTokenCount: 15 },
+        candidates: [{
+          content: {
+            parts: [{
+              inlineData: {
+                mimeType: "audio/wav",
+                data: "UklGRiQAAABXQVZFZm10"
+              }
+            }]
+          }
+        }]
+      })
+    };
+  };
+
+  const sb = createBrowserSandbox(fetchMock);
+  loadScript(sb, "js/core/store.js");
+  loadScript(sb, "js/core/gemini.js");
+  sb.DL.store.setSetting("geminiKeys", ["KEY1", "KEY2"]);
+
+  const res1 = await new Promise((resolve) => {
+    sb.DL.gemini.synthesizeSpeech("Hello world!", { voice: "Kore" }, resolve);
+  });
+  assert.equal(res1.ok, true);
+  assert.ok(res1.dataUri.startsWith("data:audio/wav;base64,"));
+  assert.equal(callCount, 2);
+
+  // Second call for same text+voice should hit memory cache without calling fetch
+  const res2 = await new Promise((resolve) => {
+    sb.DL.gemini.synthesizeSpeech("Hello world!", { voice: "Kore" }, resolve);
+  });
+  assert.equal(res2.ok, true);
+  assert.equal(res2.cached, true);
+  assert.equal(callCount, 2);
+});

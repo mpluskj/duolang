@@ -109,7 +109,95 @@ window.DL = window.DL || {};
     }, 50);
   }
 
-  function startAiSession(scenarioOrId) {
+  function speakAiReply(text) {
+    if (!DL.aiSession || !text) return;
+    var sess = DL.aiSession;
+    if (!sess.liveVoice && !DL.store.state.settings.autoAudio) return;
+
+    sess.speakingAi = true;
+    render();
+
+    DL.speech.say(text, {
+      preferGemini: true,
+      onend: function () {
+        if (!DL.aiSession || DL.aiSession !== sess) return;
+        sess.speakingAi = false;
+        if (sess.liveVoice && DL.ui.screen === "aichat" && !sess.loading && !DL.ui.modal) {
+          render();
+          setTimeout(function () {
+            if (DL.aiSession === sess && sess.liveVoice && DL.ui.screen === "aichat" && !sess.loading && !sess.speakingAi && sess.mic === "idle" && !DL.ui.modal) {
+              startAiMic();
+            }
+          }, 280);
+        } else {
+          render();
+        }
+      }
+    });
+  }
+
+  function startAiMic() {
+    var sess = DL.aiSession;
+    if (!sess || sess.loading) return;
+    if (DL.speech.needsHttps && DL.speech.needsHttps()) {
+      sess.liveVoice = false;
+      toast("마이크는 HTTPS(또는 localhost) 주소에서만 사용할 수 있어요.");
+      render();
+      return;
+    }
+    if (!DL.speech.canListen()) {
+      sess.liveVoice = false;
+      toast("이 브라우저는 음성 인식을 지원하지 않아요. Chrome/Edge를 이용해 주세요.");
+      render();
+      return;
+    }
+    if (sess.speakingAi) {
+      DL.speech.stop();
+      sess.speakingAi = false;
+    }
+    sess.mic = "recording";
+    sess.livePaused = false;
+    render();
+    DL.speech.listen({
+      onInterim: function (text) {
+        if (DL.aiSession === sess) {
+          sess.draft = text;
+          var inp = document.getElementById("aiInput");
+          if (inp) inp.value = text;
+        }
+      },
+      onFinal: function (text) {
+        if (DL.aiSession !== sess) return;
+        sess.mic = "idle";
+        sess.draft = text;
+        render();
+        sendAiMessage(text);
+      },
+      onNoSpeech: function () {
+        if (DL.aiSession !== sess) return;
+        sess.mic = "idle";
+        if (sess.liveVoice) {
+          sess.livePaused = true;
+          toast("음성이 들리지 않아 잠시 대기 중이에요. 마이크를 눌러 이어서 말하세요.");
+        }
+        render();
+      },
+      onError: function (err) {
+        if (DL.aiSession !== sess) return;
+        sess.mic = "idle";
+        if (err === "not-allowed" || err === "service-not-allowed") {
+          sess.liveVoice = false;
+          toast("마이크 권한이 차단되어 실시간 대화를 종료했어요.");
+        } else if (sess.liveVoice) {
+          sess.livePaused = true;
+        }
+        render();
+      }
+    });
+  }
+
+  function startAiSession(scenarioOrId, opts) {
+    opts = opts || {};
     if (!DL.gemini || !DL.gemini.hasKey()) {
       toast("Gemini API 키를 먼저 등록해 주세요.");
       DL.ui.modal = { type: "geminiKeys" };
@@ -132,7 +220,10 @@ window.DL = window.DL || {};
       error: null,
       lastPrompt: initPrompt,
       draft: "",
-      mic: "idle"
+      mic: "idle",
+      liveVoice: !!opts.liveVoice,
+      speakingAi: false,
+      livePaused: false
     };
     DL.ui.screen = "aichat";
     render();
@@ -153,7 +244,7 @@ window.DL = window.DL || {};
         });
         render();
         scrollAiChat();
-        if (DL.store.state.settings.autoAudio) DL.speech.say(res.data.en);
+        speakAiReply(res.data.en);
       } else {
         DL.aiSession.error = res.message || "답변을 불러오지 못했습니다.";
         toast(DL.aiSession.error);
@@ -167,8 +258,18 @@ window.DL = window.DL || {};
     text = (text || DL.aiSession.draft || "").trim();
     if (!text) return;
 
+    if (DL.aiSession.mic === "recording") {
+      DL.speech.stopListening();
+      DL.aiSession.mic = "idle";
+    }
+    if (DL.aiSession.speakingAi) {
+      DL.speech.stop();
+      DL.aiSession.speakingAi = false;
+    }
+
     DL.aiSession.draft = "";
     DL.aiSession.error = null;
+    DL.aiSession.livePaused = false;
     DL.aiSession.lastPrompt = text;
     if (!isRetry) {
       DL.aiSession.messages.push({ role: "user", text: text });
@@ -192,7 +293,7 @@ window.DL = window.DL || {};
         });
         render();
         scrollAiChat();
-        if (DL.store.state.settings.autoAudio) DL.speech.say(res.data.en);
+        speakAiReply(res.data.en);
       } else {
         DL.aiSession.error = res.message || "Gemini 응답 실패";
         toast(DL.aiSession.error);
@@ -408,35 +509,47 @@ window.DL = window.DL || {};
         if (DL.aiSession.mic === "recording") {
           DL.speech.stopListening();
           DL.aiSession.mic = "idle";
+          if (DL.aiSession.liveVoice) DL.aiSession.livePaused = true;
           render();
           return;
         }
-        DL.aiSession.mic = "recording";
-        render();
-        DL.speech.listen({
-          onInterim: function (text) {
-            if (DL.aiSession) {
-              DL.aiSession.draft = text;
-              var inp = document.getElementById("aiInput");
-              if (inp) inp.value = text;
-            }
-          },
-          onFinal: function (text) {
-            if (DL.aiSession) {
-              DL.aiSession.mic = "idle";
-              DL.aiSession.draft = text;
-              render();
-              sendAiMessage(text);
-            }
-          },
-          onError: function () {
-            if (DL.aiSession) { DL.aiSession.mic = "idle"; render(); }
+        startAiMic();
+        return;
+      }
+
+      case "ai:toggle-live": {
+        if (!DL.aiSession) return;
+        if (DL.aiSession.liveVoice) {
+          DL.aiSession.liveVoice = false;
+          DL.aiSession.livePaused = false;
+          DL.aiSession.speakingAi = false;
+          DL.speech.stop();
+          DL.aiSession.mic = "idle";
+          toast("실시간 연속 대화를 껐어요. (수동 입력 모드)");
+          render();
+        } else {
+          if (DL.speech.needsHttps && DL.speech.needsHttps()) {
+            toast("실시간 음성 대화는 HTTPS(또는 localhost) 환경에서만 가능해요.");
+            return;
           }
-        });
+          if (!DL.speech.canListen()) {
+            toast("이 브라우저는 음성 인식을 지원하지 않아요. Chrome/Edge를 이용해 주세요.");
+            return;
+          }
+          DL.aiSession.liveVoice = true;
+          DL.aiSession.livePaused = false;
+          toast("📞 실시간 대화 모드 ON! AI 답변 후 자동으로 마이크가 켜집니다.");
+          if (!DL.aiSession.loading && !DL.aiSession.speakingAi && DL.aiSession.mic === "idle") {
+            startAiMic();
+          } else {
+            render();
+          }
+        }
         return;
       }
 
       case "ai:finish": {
+        DL.speech.stop();
         var count = DL.aiSession ? DL.aiSession.messages.length : 0;
         if (DL.aiSession && DL.store.saveAiChatRecord) DL.store.saveAiChatRecord(DL.aiSession);
         DL.aiSession = null;
@@ -456,6 +569,11 @@ window.DL = window.DL || {};
         return;
 
       case "ai:key-modal":
+        if (DL.aiSession && DL.aiSession.mic === "recording") {
+          DL.speech.stopListening();
+          DL.aiSession.mic = "idle";
+          if (DL.aiSession.liveVoice) DL.aiSession.livePaused = true;
+        }
         DL.ui.modal = { type: "geminiKeys" };
         render();
         return;
@@ -560,6 +678,7 @@ window.DL = window.DL || {};
         var curRate = +DL.store.state.settings.rate || 0.95;
         var nextRate = curRate < 0.85 ? 1.0 : curRate < 1.1 ? 1.2 : 0.8;
         DL.store.setSetting("rate", nextRate);
+        if (DL.aiSession && DL.aiSession.speakingAi) DL.aiSession.speakingAi = false;
         toast("음성 속도: " + nextRate.toFixed(1) + "x" + (nextRate === 0.8 ? " (천천히)" : nextRate === 1.0 ? " (보통)" : " (빠르게)"));
         render();
         DL.speech.say("Speed " + nextRate.toFixed(1) + "x");
@@ -757,9 +876,16 @@ window.DL = window.DL || {};
     if (!el.getAttribute) return;
     if (el.getAttribute("data-input") === "voice") {
       DL.store.setSetting("voiceURI", el.value);
-      var label = el.options[el.selectedIndex] ? el.options[el.selectedIndex].text.replace(/^[\s✨🌐]+/, "") : "자동 선택";
+      var label = el.options[el.selectedIndex] ? el.options[el.selectedIndex].text.replace(/^[\s✨🌐🎙️]+/, "") : "자동 선택";
       toast("목소리를 " + label + "로 설정했어요.");
       DL.speech.say("Hi! Nice to meet you. Let's practice English together.");
+      return;
+    }
+
+    if (el.getAttribute("data-input") === "gemini-voice") {
+      DL.store.setSetting("geminiVoice", el.value);
+      toast("Gemini 성우를 " + el.value + "로 변경했어요.");
+      DL.speech.say("Hi there! I'm your English conversation partner.", { preferGemini: true, geminiVoice: el.value });
     }
   });
 

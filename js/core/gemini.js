@@ -3,8 +3,22 @@ window.DL = window.DL || {};
 
 DL.gemini = (function () {
   var MODEL_CANDIDATES = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-flash-latest"];
+  var TTS_MODEL_CANDIDATES = ["gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"];
   var activeModel = MODEL_CANDIDATES[0];
+  var activeTtsModel = TTS_MODEL_CANDIDATES[0];
   var API_BASE = "https://generativelanguage.googleapis.com/v1beta/models/";
+
+  var GEMINI_VOICES = [
+    { id: "Kore", label: "Kore · 차분하고 또렷한 여성" },
+    { id: "Zephyr", label: "Zephyr · 밝고 경쾌한 여성" },
+    { id: "Aoede", label: "Aoede · 따뜻하고 자연스러운 여성" },
+    { id: "Puck", label: "Puck · 친근하고 활기찬 남성" },
+    { id: "Charon", label: "Charon · 중후하고 안정적인 남성" }
+  ];
+
+  var ttsCache = {};
+  var ttsCacheOrder = [];
+  var TTS_CACHE_LIMIT = 40;
 
   var activeKeyIndex = 0;
   var keyStats = {}; // { [key]: { calls: 0, tokens: 0, errors: 0, lastUsed: 0 } }
@@ -465,11 +479,145 @@ DL.gemini = (function () {
     };
   }
 
+  function pcmBase64ToWavDataUri(base64Pcm, sampleRate) {
+    sampleRate = sampleRate || 24000;
+    var bin = atob(base64Pcm);
+    var pcmLen = bin.length;
+    var buf = new ArrayBuffer(44 + pcmLen);
+    var view = new DataView(buf);
+    function writeStr(offset, str) {
+      for (var i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+    }
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + pcmLen, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); // PCM
+    view.setUint16(22, 1, true); // Mono
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, pcmLen, true);
+    var bytes = new Uint8Array(buf, 44);
+    for (var j = 0; j < pcmLen; j++) bytes[j] = bin.charCodeAt(j);
+    var wavBytes = new Uint8Array(buf);
+    var out = "";
+    for (var k = 0; k < wavBytes.length; k += 8192) {
+      out += String.fromCharCode.apply(null, wavBytes.subarray(k, k + 8192));
+    }
+    return "data:audio/wav;base64," + btoa(out);
+  }
+
+  /* Synthesize natural studio speech using Gemini TTS models */
+  function synthesizeSpeech(text, opts, cb) {
+    if (typeof opts === "function") { cb = opts; opts = {}; }
+    opts = opts || {};
+    var clean = String(text || "").replace(/\s+/g, " ").trim().slice(0, 600);
+    if (!clean) { if (cb) cb({ ok: false, error: "empty" }); return; }
+
+    var keys = getKeys();
+    if (!keys.length) { if (cb) cb({ ok: false, error: "no_keys" }); return; }
+
+    var voice = opts.voice || (DL.store && DL.store.state && DL.store.state.settings && DL.store.state.settings.geminiVoice) || "Kore";
+    var cacheKey = voice + "|" + clean;
+    if (ttsCache[cacheKey]) {
+      if (cb) cb({ ok: true, dataUri: ttsCache[cacheKey], cached: true, voice: voice });
+      return;
+    }
+
+    var keyAttempts = 0;
+    var maxKeyAttempts = keys.length;
+    var modelQueue = [activeTtsModel].concat(TTS_MODEL_CANDIDATES.filter(function (m) { return m !== activeTtsModel; }));
+    var modelIdx = 0;
+
+    function buildPayload(includeFormat) {
+      var cfg = {
+        responseModalities: ["AUDIO"],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: voice }
+          }
+        }
+      };
+      if (includeFormat) {
+        cfg.responseFormat = { audio: { mimeType: "AUDIO_WAV" } };
+      }
+      return {
+        contents: [{ role: "user", parts: [{ text: clean }] }],
+        generationConfig: cfg
+      };
+    }
+
+    var useFormatField = true;
+
+    function tryTts() {
+      var currentKey = getActiveKey();
+      var currentModel = modelQueue[modelIdx] || activeTtsModel;
+      requestGenerate(currentKey, currentModel, buildPayload(useFormatField))
+        .then(function (data) {
+          activeTtsModel = currentModel;
+          var tokenCount = data.usageMetadata ? data.usageMetadata.totalTokenCount : 0;
+          recordUsage(currentKey, tokenCount, false);
+
+          var parts = data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts;
+          var audioPart = parts && parts.filter(function (p) { return p && p.inlineData && p.inlineData.data; })[0];
+          if (!audioPart) throw new Error("오디오 응답 데이터가 없습니다.");
+
+          var mime = String(audioPart.inlineData.mimeType || "audio/wav");
+          var b64 = audioPart.inlineData.data;
+          var dataUri;
+          if (/pcm|l16/i.test(mime) && typeof atob === "function" && typeof btoa === "function") {
+            var rateMatch = mime.match(/rate=(\d+)/i);
+            dataUri = pcmBase64ToWavDataUri(b64, rateMatch ? +rateMatch[1] : 24000);
+          } else {
+            dataUri = "data:" + (/^audio\//i.test(mime) ? mime : "audio/wav") + ";base64," + b64;
+          }
+
+          if (ttsCacheOrder.length >= TTS_CACHE_LIMIT) {
+            var oldest = ttsCacheOrder.shift();
+            delete ttsCache[oldest];
+          }
+          ttsCache[cacheKey] = dataUri;
+          ttsCacheOrder.push(cacheKey);
+
+          if (cb) cb({ ok: true, dataUri: dataUri, voice: voice, model: currentModel });
+        })
+        .catch(function (err) {
+          var status = err && err.status;
+          if (status === 400 && useFormatField) {
+            useFormatField = false;
+            tryTts();
+            return;
+          }
+          if (status === 404 && modelIdx + 1 < modelQueue.length) {
+            modelIdx++;
+            tryTts();
+            return;
+          }
+          recordUsage(currentKey, 0, true);
+          keyAttempts++;
+          if (keyAttempts < maxKeyAttempts && keys.length > 1) {
+            rotateKey();
+            tryTts();
+            return;
+          }
+          if (cb) cb({ ok: false, error: err && err.message ? err.message : "TTS failed" });
+        });
+    }
+
+    tryTts();
+  }
+
   return {
     getKeys: getKeys,
     hasKey: hasKey,
     getActiveKey: getActiveKey,
     getActiveModel: function () { return activeModel; },
+    getActiveTtsModel: function () { return activeTtsModel; },
+    GEMINI_VOICES: GEMINI_VOICES,
     rotateKey: rotateKey,
     getStats: getStats,
     STAGES: STAGES,
@@ -479,6 +627,7 @@ DL.gemini = (function () {
     createCustomScenario: createCustomScenario,
     buildSystemInstruction: buildSystemInstruction,
     generateReply: generateReply,
+    synthesizeSpeech: synthesizeSpeech,
     testKey: testKey,
     testAllKeys: testAllKeys
   };
