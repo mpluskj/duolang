@@ -20,7 +20,7 @@ window.DL = window.DL || {};
     document.body.setAttribute("data-theme", s.theme === "dark" ? "dark" : "light");
     document.body.classList.toggle("reduce-motion", !!s.reduceMotion);
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", s.theme === "dark" ? "#15202b" : "#58cc02");
+    if (meta) meta.setAttribute("content", s.theme === "dark" ? "#0f172a" : "#22c55e");
   }
 
   function toast(msg) {
@@ -206,16 +206,25 @@ window.DL = window.DL || {};
     }, 50);
   }
 
-  function speakAiReply(text) {
-    if (!DL.aiSession || !text) return;
+  function speakAiReply(reply) {
+    if (!DL.aiSession || !reply) return;
     var sess = DL.aiSession;
     if (!sess.liveVoice && !DL.store.state.settings.autoAudio) return;
+
+    var enText = typeof reply === "string" ? reply : (reply.en || "");
+    var coachText = (typeof reply === "object" && reply.coachKo) ? String(reply.coachKo).trim() : "";
+    if (!enText) return;
+
+    var spokenText = (sess.tutorMode !== false && coachText && DL.speech.geminiAvailable && DL.speech.geminiAvailable())
+      ? (enText + "\n\n" + coachText)
+      : enText;
 
     sess.speakingAi = true;
     render();
 
-    DL.speech.say(text, {
+    DL.speech.say(spokenText, {
       preferGemini: true,
+      fallbackText: enText,
       onend: function () {
         if (!DL.aiSession || DL.aiSession !== sess) return;
         sess.speakingAi = false;
@@ -347,7 +356,7 @@ window.DL = window.DL || {};
         });
         render();
         scrollAiChat();
-        speakAiReply(res.data.en);
+        speakAiReply(res.data);
       } else {
         DL.aiSession.error = res.message || "답변을 불러오지 못했습니다.";
         toast(DL.aiSession.error);
@@ -397,7 +406,7 @@ window.DL = window.DL || {};
         });
         render();
         scrollAiChat();
-        speakAiReply(res.data.en);
+        speakAiReply(res.data);
       } else {
         DL.aiSession.error = res.message || "Gemini 응답 실패";
         toast(DL.aiSession.error);
@@ -418,9 +427,14 @@ window.DL = window.DL || {};
         back();
         return;
 
-      case "say":
-        DL.speech.say(ds.text, { rate: ds.slow ? 0.62 : undefined });
+      case "say": {
+        var inAiContext = DL.ui.screen === "aichat" || DL.ui.screen === "speak" || (DL.ui.modal && DL.ui.modal.type === "aiHistory") || ds.ai === "1";
+        DL.speech.say(ds.text, {
+          rate: ds.slow ? 0.62 : undefined,
+          preferGemini: inAiContext
+        });
         return;
+      }
 
       case "modal:close":
         DL.ui.modal = null;

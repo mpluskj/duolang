@@ -62,7 +62,7 @@ DL.views = (function () {
     var screen = DL.ui.screen;
     var lp = DL.store.levelProgress(DL.store.state.profile.level);
     return '<aside class="rail">' +
-      '<div class="brand"><div class="brand-mark">D</div><div><div class="brand-name">Duo<span>Lang</span></div><div class="brand-tag">6개월 영어회화</div></div></div>' +
+      '<div class="brand"><div class="brand-mark"><img src="icons/icon-192.png" alt="DuoLang" /></div><div><div class="brand-name">Duo<span>Lang</span></div><div class="brand-tag">6개월 영어회화</div></div></div>' +
       '<nav class="nav-list" aria-label="주 메뉴">' +
       '<button class="nav-item ' + (screen === "home" || screen === "lesson" || screen === "result" ? "active" : "") + '" data-action="nav" data-screen="home">' + icon("home") + "학습</button>" +
       '<button class="nav-item ' + (screen === "practice" ? "active" : "") + '" data-action="nav" data-screen="practice">' + icon("review") + "복습" + (due ? '<span class="nav-badge">' + due + "</span>" : "") + "</button>" +
@@ -92,7 +92,7 @@ DL.views = (function () {
       '<div style="display:flex;align-items:center;gap:6px">' +
       (canBack ? '<button class="icon-btn" data-action="nav:back" aria-label="이전 화면" title="이전 화면">' + icon("back") + '</button>' : '') +
       '<button class="brand" style="padding:0;gap:8px" data-action="nav" data-screen="home">' +
-      '<div class="brand-mark" style="width:36px;height:36px;border-radius:11px;font-size:18px">D</div>' +
+      '<div class="brand-mark" style="width:36px;height:36px;border-radius:11px"><img src="icons/icon-192.png" alt="DuoLang" /></div>' +
       '<div class="brand-name" style="font-size:19px">Duo<span>Lang</span></div></button></div>' +
       statsStrip() + "</header>";
   }
@@ -117,7 +117,7 @@ DL.views = (function () {
   /* ---------------- onboarding ---------------- */
   function welcome() {
     return '<div class="onboard-wrap"><div class="onboard">' +
-      '<div class="onboard-brand"><div class="brand-mark">D</div>Duo<span style="color:var(--green)">Lang</span></div>' +
+      '<div class="onboard-brand"><div class="brand-mark"><img src="icons/icon-192.png" alt="DuoLang" /></div>Duo<span style="color:var(--green)">Lang</span></div>' +
       "<h1>6개월이면,<br><span>영어로 대화</span>할 수 있어요</h1>" +
       '<p class="lead">매일 15분. 초급부터 고급까지<br>120개 레슨으로 듣고, 말하고, 직접 문장을 만들어요.</p>' +
       '<ul class="feature-list">' +
@@ -884,8 +884,10 @@ DL.views = (function () {
           '</div>';
       } else {
         var coachHTML = msg.coachKo
-          ? '<div style="margin-top:8px;padding:8px 11px;border-radius:11px;background:rgba(14,165,233,0.10);border:1px solid rgba(14,165,233,0.28);font-size:12.5px;line-height:1.5;color:var(--text)">' +
-            '<span style="font-weight:900;color:#0284c7">👩‍🏫 1:1 강사 문법 · 대화 가이드:</span> ' + esc(msg.coachKo) + '</div>'
+          ? '<div style="margin-top:8px;padding:8px 11px;border-radius:11px;background:rgba(14,165,233,0.10);border:1px solid rgba(14,165,233,0.28);font-size:12.5px;line-height:1.5;color:var(--text);display:flex;align-items:flex-start;justify-content:space-between;gap:8px">' +
+            '<div><span style="font-weight:900;color:#0284c7">👩‍🏫 1:1 강사 문법 · 대화 가이드:</span> ' + esc(msg.coachKo) + '</div>' +
+            '<button class="speak-btn plain" style="flex:none" data-action="say" data-ai="1" data-text="' + esc(msg.coachKo) + '" aria-label="강사 설명 다시 듣기" title="강사 설명 AI 음성으로 듣기">' + icon("speaker") + '</button>' +
+            '</div>'
           : '';
         var correctionHTML = msg.correction
           ? '<div class="correction-box"><div>💡 <b>피드백 팁:</b> ' + esc(msg.correction) + '</div>' +
@@ -907,7 +909,7 @@ DL.views = (function () {
           '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px">' +
           '<span>' + esc(msg.en) + '</span>' +
           '<div style="display:flex;gap:4px;flex:none">' +
-          '<button class="speak-btn plain" data-action="say" data-text="' + esc(msg.en) + '" aria-label="듣기">' + icon("speaker") + '</button>' +
+          '<button class="speak-btn plain" data-action="say" data-ai="1" data-text="' + esc(msg.en) + '" aria-label="듣기">' + icon("speaker") + '</button>' +
           '<button class="speak-btn plain" style="font-size:11px;font-weight:900" data-action="ai:toggle-ko" data-idx="' + idx + '" title="한국어 번역 토글">' + (msg.showKo ? "한" : "번역") + '</button>' +
           '</div></div>' +
           koHTML + coachHTML + correctionHTML + chipsHTML +
@@ -980,11 +982,13 @@ DL.views = (function () {
       '</div>' +
       liveBannerHTML +
       '<div class="ai-foot-bar">' +
+      (sess.messages.length >= 4
+        ? '<div style="max-width:760px;margin:0 auto 8px"><button class="btn soft sm wide" style="height:36px;font-size:12.5px" data-action="ai:finish">🎉 대화 완료하고 기록 저장 (+25 XP)</button></div>'
+        : '') +
       '<div class="ai-input-wrap">' +
       '<button class="mic-btn ' + (sess.mic === "recording" ? "recording" : "") + '" style="width:44px;height:44px;flex:none" data-action="ai:mic" aria-label="음성으로 말하기">' + icon("mic") + '</button>' +
-      '<input type="text" id="aiInput" class="ai-text-input" placeholder="' + (sess.mic === "recording" ? "듣고 있어요… 영어로 말씀하세요!" : "영어로 메시지를 입력하거나 마이크를 누르세요...") + '" value="' + esc(sess.draft || "") + '" data-input="ai-draft" />' +
-      '<button class="btn primary" style="background:#8b5cf6;border-color:#7c3aed;box-shadow:0 3px 0 #7c3aed;padding:0 18px;height:44px;flex:none" data-action="ai:send">전송</button>' +
-      (sess.messages.length >= 4 ? '<button class="btn soft sm" style="height:44px;flex:none" data-action="ai:finish">완료 🎉</button>' : '') +
+      '<input type="text" id="aiInput" class="ai-text-input" style="min-width:0" placeholder="' + (sess.mic === "recording" ? "듣고 있어요… 영어로 말씀하세요!" : "영어로 입력하거나 마이크를 누르세요...") + '" value="' + esc(sess.draft || "") + '" data-input="ai-draft" />' +
+      '<button class="btn primary" style="background:#8b5cf6;border-color:#7c3aed;box-shadow:0 3px 0 #7c3aed;padding:0 16px;height:44px;flex:none" data-action="ai:send">전송</button>' +
       '</div></div></div>';
   }
 

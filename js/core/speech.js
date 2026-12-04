@@ -262,11 +262,12 @@ DL.speech = (function () {
     if (!geminiAvailable()) return false;
     stopOnline();
     var rate = Math.max(0.6, Math.min(1.4, opts.rate || (DL.store && DL.store.state.settings.rate) || 0.95));
+    var fbText = opts.fallbackText || clean;
     DL.gemini.synthesizeSpeech(clean, { voice: opts.geminiVoice }, function (res) {
       if (token !== sayToken) return;
       if (!res || !res.ok || !res.dataUri) {
-        if (!(onlineAvailable() && speakOnline(clean, opts, token))) {
-          speakDevice(clean, opts, token);
+        if (!(onlineAvailable() && speakOnline(fbText, opts, token))) {
+          speakDevice(fbText, opts, token);
         }
         return;
       }
@@ -282,8 +283,8 @@ DL.speech = (function () {
         if (settled || token !== sayToken) return;
         settled = true;
         if (onlineAudio === audio) onlineAudio = null;
-        if (!(onlineAvailable() && speakOnline(clean, opts, token))) {
-          speakDevice(clean, opts, token);
+        if (!(onlineAvailable() && speakOnline(fbText, opts, token))) {
+          speakDevice(fbText, opts, token);
         }
       }
       audio.onended = function () {
@@ -305,18 +306,19 @@ DL.speech = (function () {
   function say(text, opts) {
     opts = opts || {};
     if (!text) return;
-    var clean = String(text).replace(/\s+/g, " ").trim();
+    var clean = String(text).replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
     if (!clean) return;
     var token = ++sayToken;
     try { if (synth) synth.cancel(); } catch (e) {}
     stopOnline();
     stopUserVoice();
     var eng = engineFor();
-    if (eng === "gemini" || (opts.preferGemini && chosenURI() === "" && geminiAvailable())) {
+    if (eng === "gemini" || (opts.preferGemini && geminiAvailable())) {
       if (speakGemini(clean, opts, token)) return;
     }
-    if (eng === "online" && speakOnline(clean, opts, token)) return;
-    speakDevice(clean, opts, token);
+    var plain = opts.fallbackText || clean;
+    if (eng === "online" && speakOnline(plain, opts, token)) return;
+    speakDevice(plain, opts, token);
   }
 
   function stop() {

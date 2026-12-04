@@ -221,7 +221,7 @@ DL.gemini = (function () {
         "Role: " + scenario.role + " in topic '" + scenario.title + "'.";
 
     var coachRule = isTutor
-      ? '  "coachKo": "1:1 강사의 한국어 코칭 (1~2문장: 지금 대화에 쓸 핵심 문법 규칙/어순을 쉽게 설명하고, 이번 턴에 그 패턴으로 영어로 말해 보도록 구체적으로 제안)",\n'
+      ? '  "coachKo": "1:1 강사의 자연스러운 한국어 구어체 음성 코칭 (이모지·기호 없이 1~2문장: 지금 대화에 쓸 핵심 문법 규칙이나 어순을 친절하게 설명하고, 이번 턴에 그 패턴으로 영어로 말해 보도록 제안)",\n'
       : '  "coachKo": null,\n';
 
     return roleIntro + "\n" +
@@ -528,7 +528,7 @@ DL.gemini = (function () {
   function synthesizeSpeech(text, opts, cb) {
     if (typeof opts === "function") { cb = opts; opts = {}; }
     opts = opts || {};
-    var clean = String(text || "").replace(/\s+/g, " ").trim().slice(0, 600);
+    var clean = String(text || "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, 750);
     if (!clean) { if (cb) cb({ ok: false, error: "empty" }); return; }
 
     var keys = getKeys();
