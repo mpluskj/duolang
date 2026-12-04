@@ -233,9 +233,14 @@ test("gemini adaptive scenarios reflect current unit progress and weak/review wo
   assert.equal(reviewScen.id, "review-focus");
   assert.ok(reviewScen.targetExpressions.some((t) => t.en === "I'd like to reschedule."));
 
-  const prompt = sb.DL.gemini.buildSystemInstruction(reviewScen, "intermediate");
+  const prompt = sb.DL.gemini.buildSystemInstruction(reviewScen, "intermediate", true);
   assert.ok(prompt.includes("B1-B2"));
   assert.ok(prompt.includes("I'd like to reschedule."));
+  assert.ok(prompt.includes("coachKo"));
+  assert.ok(prompt.includes("1:1 English Teacher"));
+
+  const freePrompt = sb.DL.gemini.buildSystemInstruction(reviewScen, "intermediate", false);
+  assert.ok(freePrompt.includes('"coachKo": null'));
 });
 
 test("gemini synthesizeSpeech returns audio dataUri, rotates on 429, and caches results", async () => {
@@ -287,4 +292,27 @@ test("gemini synthesizeSpeech returns audio dataUri, rotates on 429, and caches 
   assert.equal(res2.ok, true);
   assert.equal(res2.cached, true);
   assert.equal(callCount, 2);
+});
+
+test("all data-action attributes have handlers and sw.js shell files exist", () => {
+  const views = fs.readFileSync(path.join(root, "js/views.js"), "utf8");
+  const lesson = fs.readFileSync(path.join(root, "js/lesson.js"), "utf8");
+  const app = fs.readFileSync(path.join(root, "js/app.js"), "utf8");
+  const sw = fs.readFileSync(path.join(root, "sw.js"), "utf8");
+
+  const actions = new Set();
+  for (const txt of [views, lesson]) {
+    for (const m of txt.matchAll(/data-action="([^"]+)"/g)) {
+      if (!m[1].includes("'")) actions.add(m[1]);
+    }
+  }
+  const handled = new Set();
+  for (const txt of [app, lesson]) {
+    for (const m of txt.matchAll(/case\s+"([^"]+)":/g)) handled.add(m[1]);
+  }
+  assert.deepEqual([...actions].filter((a) => !handled.has(a)), []);
+
+  const shellFiles = [...sw.matchAll(/"(\.\/[^"]+)"/g)].map((m) => m[1]);
+  const missing = shellFiles.filter((p) => p !== "./" && !fs.existsSync(path.join(root, p.slice(2))));
+  assert.deepEqual(missing, []);
 });

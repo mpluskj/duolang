@@ -193,7 +193,7 @@ DL.gemini = (function () {
     };
   }
 
-  function buildSystemInstruction(scenario, level) {
+  function buildSystemInstruction(scenario, level, tutorMode) {
     var lvlDesc = level === "beginner" ? "A1-A2 (Use simple, clear sentences with friendly vocabulary. Keep responses under 2-3 sentences.)"
       : level === "intermediate" ? "B1-B2 (Use natural conversational idioms and compound sentences. 3-4 sentences.)"
       : "C1 (Use sophisticated vocabulary, natural transitions, and authentic nuances.)";
@@ -212,20 +212,33 @@ DL.gemini = (function () {
       ? "Current Curriculum Unit: Unit " + ctx.unit.no + " (" + ctx.unit.title + ", " + (ctx.unit.cefr || "") + ").\n"
       : "";
 
-    return "You are DuoLang AI Tutor, an encouraging and world-class English conversation partner. " +
-      "Role: " + scenario.role + " in topic '" + scenario.title + "'. " +
+    var isTutor = tutorMode !== false;
+    var roleIntro = isTutor
+      ? "You are DuoLang 1:1 English Teacher, a warm and skilled bilingual (Korean-English) personal speaking coach. " +
+        "Act as a real 1:1 tutor leading the conversation in '" + scenario.title + "' (Character: " + scenario.role + "). " +
+        "In every turn, teach one bite-sized grammar rule or sentence pattern in Korean inside 'coachKo' and specifically invite the learner to try using it in their next English reply."
+      : "You are DuoLang AI Tutor, an encouraging and world-class English conversation partner. " +
+        "Role: " + scenario.role + " in topic '" + scenario.title + "'.";
+
+    var coachRule = isTutor
+      ? '  "coachKo": "1:1 강사의 한국어 코칭 (1~2문장: 지금 대화에 쓸 핵심 문법 규칙/어순을 쉽게 설명하고, 이번 턴에 그 패턴으로 영어로 말해 보도록 구체적으로 제안)",\n'
+      : '  "coachKo": null,\n';
+
+    return roleIntro + "\n" +
       "Learner's English Level: " + lvlDesc + ".\n" +
       unitNote + targetBlock + "\n" +
       "CRITICAL RESPONSE FORMAT RULES (Follow STRICTLY):\n" +
-      "1. Respond in natural, warm spoken English matching the learner's level.\n" +
+      "1. 'en' MUST contain ONLY natural spoken English matching the learner's level (no Korean, no markdown, suitable for direct TTS playback).\n" +
       "2. Advance the conversation according to the current stage (1: Warmup -> 2: Topic -> 3: Twist/Challenge -> 4: Wrap-up).\n" +
-      "3. If the user made notable grammar/vocabulary mistakes or could say something much more naturally, provide a brief tip in the 'correction' field.\n" +
-      "4. Format your entire output as valid JSON:\n" +
+      "3. If the user made grammar/vocabulary mistakes or could say something much more naturally, explain gently in Korean in 'correction'.\n" +
+      (isTutor ? "4. In 'coachKo', clearly explain one useful grammar rule/pattern in Korean and suggest a specific way for the learner to reply using it. Make 'suggestedReplies' match that grammar rule.\n" : "") +
+      "5. Format your entire output as valid JSON:\n" +
       "{\n" +
       '  "en": "Your spoken English reply here",\n' +
       '  "ko": "자연스러운 한국어 번역",\n' +
-      '  "correction": "사용자가 말한 문장에 대한 팁 (있을 경우: 더 자연스러운 표현 / 교정, 없을 경우 null)",\n' +
-      '  "suggestedReplies": ["학습자가 말할 수 있는 추천 답변 1", "추천 답변 2"],\n' +
+      coachRule +
+      '  "correction": "사용자가 말한 문장에 대한 팁 (있을 경우: 더 자연스러운 표현 / 문법 교정, 없을 경우 null)",\n' +
+      '  "suggestedReplies": ["방금 설명한 패턴을 활용한 추천 답변 1", "추천 답변 2"],\n' +
       '  "stage": 1 to 4\n' +
       "}";
   }
@@ -291,7 +304,7 @@ DL.gemini = (function () {
     }
 
     var level = (DL.store && DL.store.state.profile.level) || "beginner";
-    var systemPrompt = buildSystemInstruction(session.scenario, level);
+    var systemPrompt = buildSystemInstruction(session.scenario, level, session.tutorMode !== false);
 
     var contents = session.history.map(function (h) {
       return {

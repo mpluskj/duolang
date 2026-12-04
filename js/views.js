@@ -514,7 +514,12 @@ DL.views = (function () {
       '<div><div style="font-size:18px;font-weight:900;color:var(--text)">Gemini AI 1:1 자유 회화 (프리토킹)</div>' +
       '<div style="font-size:12px;font-weight:700;color:var(--text-soft);margin-top:3px">정해진 대본 없이 자유롭게 영어로 대화하세요. 4단계 코칭과 실시간 문법 팁을 제공합니다.</div>' +
       '</div></div>' +
-      '<div style="display:flex;align-items:center;gap:8px">' +
+      '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+      (function () {
+        var tutorOn = DL.store.state.settings.aiTutorMode !== false;
+        return '<button class="btn ghost sm" style="' + (tutorOn ? 'border-color:#8b5cf6;color:#7c3aed;background:rgba(139,92,246,0.08);font-weight:900' : '') + '" data-action="ai:toggle-tutor-default" title="한국어로 문법 규칙을 설명하며 대화를 이끌어 주는 1:1 강사 모드">' +
+          (tutorOn ? '👩‍🏫 1:1 강사 코칭 ON' : '💬 자유 프리토킹') + '</button>';
+      })() +
       '<span class="ai-key-status ' + (hasKeys ? "active" : "warning") + '">' +
       (hasKeys ? "🟢 " + keyCount + "개 키 활성 (자동 교체)" : "⚠️ API 키 등록 필요") +
       '</span>' +
@@ -844,6 +849,7 @@ DL.views = (function () {
       return '<div style="margin:6px 0;padding:8px 12px;border-radius:12px;background:var(--bg-soft);font-size:13px">' +
         '<div><b>AI:</b> ' + esc(m.en) + ' <button class="speak-btn plain" data-action="say" data-text="' + esc(m.en) + '" aria-label="듣기">' + icon("speaker") + '</button></div>' +
         (m.ko ? '<div style="font-size:12px;color:var(--text-soft);margin-top:3px">' + esc(m.ko) + '</div>' : '') +
+        (m.coachKo ? '<div style="font-size:12px;color:#0284c7;margin-top:4px;font-weight:700">👩‍🏫 ' + esc(m.coachKo) + '</div>' : '') +
         (m.correction ? '<div style="font-size:12px;color:#8b5cf6;margin-top:4px">💡 ' + esc(m.correction) + '</div>' : '') +
         '</div>';
     }).join("");
@@ -858,7 +864,7 @@ DL.views = (function () {
 
   function aiChatView() {
     var sess = DL.aiSession;
-    if (!sess) return '<div class="lesson-shell" style="padding:40px;text-align:center">대화 세션이 없습니다.<br><button class="btn primary" style="margin-top:14px" data-action="nav" data-screen="practice">회화 센터로 돌아가기</button></div>';
+    if (!sess) return '<div class="lesson-shell" style="padding:40px;text-align:center">대화 세션이 없습니다.<br><button class="btn primary" style="margin-top:14px" data-action="nav" data-screen="speak">회화 센터로 돌아가기</button></div>';
 
     var scen = sess.scenario;
     var stages = DL.gemini.STAGES;
@@ -877,6 +883,10 @@ DL.views = (function () {
           '<div class="ai-avatar" style="background:var(--blue);box-shadow:0 2px 0 var(--blue-d)">👤</div>' +
           '</div>';
       } else {
+        var coachHTML = msg.coachKo
+          ? '<div style="margin-top:8px;padding:8px 11px;border-radius:11px;background:rgba(14,165,233,0.10);border:1px solid rgba(14,165,233,0.28);font-size:12.5px;line-height:1.5;color:var(--text)">' +
+            '<span style="font-weight:900;color:#0284c7">👩‍🏫 1:1 강사 문법 · 대화 가이드:</span> ' + esc(msg.coachKo) + '</div>'
+          : '';
         var correctionHTML = msg.correction
           ? '<div class="correction-box"><div>💡 <b>피드백 팁:</b> ' + esc(msg.correction) + '</div>' +
             '<div style="margin-top:6px"><button class="btn ghost sm" style="padding:3px 9px;font-size:11px" data-action="ai:save-word" data-idx="' + idx + '"' +
@@ -900,7 +910,7 @@ DL.views = (function () {
           '<button class="speak-btn plain" data-action="say" data-text="' + esc(msg.en) + '" aria-label="듣기">' + icon("speaker") + '</button>' +
           '<button class="speak-btn plain" style="font-size:11px;font-weight:900" data-action="ai:toggle-ko" data-idx="' + idx + '" title="한국어 번역 토글">' + (msg.showKo ? "한" : "번역") + '</button>' +
           '</div></div>' +
-          koHTML + correctionHTML + chipsHTML +
+          koHTML + coachHTML + correctionHTML + chipsHTML +
           '</div></div>';
       }
     }).join("");
@@ -931,6 +941,9 @@ DL.views = (function () {
         '</div>'
       : '';
 
+    var tutorBtnStyle = sess.tutorMode !== false
+      ? 'background:rgba(14,165,233,0.14);color:#0284c7;border-color:#7dd3fc;font-weight:900'
+      : 'font-weight:800';
     var liveBtnStyle = sess.liveVoice
       ? 'background:#16a34a;color:#fff;border-color:#15803d;font-weight:900'
       : 'font-weight:800';
@@ -951,6 +964,7 @@ DL.views = (function () {
       '<div class="ai-chat-top">' +
       '<button class="lesson-close" data-action="ai:quit" aria-label="이전 화면으로">' + icon("back") + '</button>' +
       stepperHTML +
+      '<button class="rate-badge" style="' + tutorBtnStyle + '" data-action="ai:toggle-tutor" title="한국어로 문법 규칙을 설명하며 대화를 이끄는 1:1 강사 코칭 모드">' + (sess.tutorMode !== false ? '👩‍🏫 강사 ON' : '💬 자유') + '</button>' +
       '<button class="rate-badge" style="' + liveBtnStyle + '" data-action="ai:toggle-live" title="AI 답변 후 자동으로 마이크가 켜지는 실시간 대화 모드">' + (sess.liveVoice ? '📞 통화중' : '📞 실시간 대화') + '</button>' +
       '<button class="rate-badge" data-action="setting:rate-cycle" title="배속 변경">⚡ ' + curRate + 'x</button>' +
       '</div>' +
