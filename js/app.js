@@ -265,6 +265,9 @@ window.DL = window.DL || {};
     sess.livePaused = false;
     render();
     DL.speech.listen({
+      continuous: true,
+      silenceMs: 2200,
+      maxMs: 30000,
       onInterim: function (text) {
         if (DL.aiSession === sess) {
           sess.draft = text;

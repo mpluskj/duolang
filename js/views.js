@@ -500,7 +500,7 @@ DL.views = (function () {
         '<div style="font-size:12px;font-weight:800;color:var(--text-soft);margin-bottom:8px">🕘 최근 프리토킹 기록</div>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
         aiHistory.slice(0, 4).map(function (rec) {
-          return '<button class="btn ghost sm" data-action="ai:view-history" data-id="' + esc(rec.id) + '">' +
+          return '<button class="btn ghost sm" style="max-width:100%;white-space:normal;text-align:left;line-height:1.35;height:auto;padding:8px 12px" data-action="ai:view-history" data-id="' + esc(rec.id) + '">' +
             esc(rec.emoji || "🤖") + " " + esc(rec.title) + ' <span style="opacity:.65;font-weight:600">(' + esc(rec.date || "") + ')</span></button>';
         }).join("") +
         '</div></div>'

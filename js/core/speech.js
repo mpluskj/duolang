@@ -428,13 +428,15 @@ DL.speech = (function () {
       recognition.lang = "en-US";
       recognition.interimResults = true;
       recognition.maxAlternatives = 3;
-      recognition.continuous = false;
+      recognition.continuous = !!handlers.continuous;
       listening = true;
       var done = false;
       var finalTranscript = "";
       var interimTranscript = "";
       var silenceTimer = null;
       var maxTimer = null;
+      var maxDuration = handlers.maxMs || (handlers.continuous ? 30000 : 10000);
+      var baseSilenceMs = handlers.silenceMs || (handlers.continuous ? 2200 : 1100);
 
       function clearTimers() {
         if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
@@ -456,9 +458,11 @@ DL.speech = (function () {
         if (handlers.onStart) handlers.onStart();
         maxTimer = setTimeout(function () {
           if (listening && !done) {
-            try { recognition.stop(); } catch (e) {}
+            var current = (finalTranscript + " " + interimTranscript).replace(/\s+/g, " ").trim();
+            if (current) finishWith(current);
+            else { try { recognition.stop(); } catch (e) {} }
           }
-        }, 7500);
+        }, maxDuration);
       };
 
       recognition.onresult = function (ev) {
@@ -478,7 +482,7 @@ DL.speech = (function () {
           if (silenceTimer) clearTimeout(silenceTimer);
           var target = handlers.target || "";
           var sim = target ? similarity(target, heardSoFar) : 0;
-          var waitMs = sim >= 0.65 ? 500 : 1000;
+          var waitMs = (!handlers.continuous && sim >= 0.65) ? 550 : baseSilenceMs;
           silenceTimer = setTimeout(function () {
             finishWith(heardSoFar);
           }, waitMs);
