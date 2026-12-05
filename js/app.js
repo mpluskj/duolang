@@ -215,31 +215,36 @@ window.DL = window.DL || {};
     var coachText = (typeof reply === "object" && reply.coachKo) ? String(reply.coachKo).trim() : "";
     if (!enText) return;
 
-    var spokenText = (sess.tutorMode !== false && coachText && DL.speech.geminiAvailable && DL.speech.geminiAvailable())
-      ? (enText + "\n\n" + coachText)
-      : enText;
+    var onDone = function () {
+      if (!DL.aiSession || DL.aiSession !== sess) return;
+      sess.speakingAi = false;
+      if (sess.liveVoice && DL.ui.screen === "aichat" && !sess.loading && !DL.ui.modal) {
+        render();
+        setTimeout(function () {
+          if (DL.aiSession === sess && sess.liveVoice && DL.ui.screen === "aichat" && !sess.loading && !sess.speakingAi && sess.mic === "idle" && !DL.ui.modal) {
+            startAiMic();
+          }
+        }, 280);
+      } else {
+        render();
+      }
+    };
 
     sess.speakingAi = true;
     render();
 
-    DL.speech.say(spokenText, {
-      preferGemini: true,
-      fallbackText: enText,
-      onend: function () {
-        if (!DL.aiSession || DL.aiSession !== sess) return;
-        sess.speakingAi = false;
-        if (sess.liveVoice && DL.ui.screen === "aichat" && !sess.loading && !DL.ui.modal) {
-          render();
-          setTimeout(function () {
-            if (DL.aiSession === sess && sess.liveVoice && DL.ui.screen === "aichat" && !sess.loading && !sess.speakingAi && sess.mic === "idle" && !DL.ui.modal) {
-              startAiMic();
-            }
-          }, 280);
-        } else {
-          render();
-        }
-      }
-    });
+    if (sess.tutorMode !== false && coachText && DL.speech.saySequence && DL.speech.geminiAvailable && DL.speech.geminiAvailable()) {
+      DL.speech.saySequence([
+        { text: enText, fallbackText: enText },
+        { text: coachText, geminiOnly: true }
+      ], { preferGemini: true, onend: onDone });
+    } else {
+      DL.speech.say(enText, {
+        preferGemini: true,
+        fallbackText: enText,
+        onend: onDone
+      });
+    }
   }
 
   function startAiMic() {

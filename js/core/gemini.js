@@ -17,6 +17,7 @@ DL.gemini = (function () {
   ];
 
   var ttsCache = {};
+  var ttsInflight = {};
   var ttsCacheOrder = [];
   var TTS_CACHE_LIMIT = 40;
 
@@ -306,7 +307,8 @@ DL.gemini = (function () {
     var level = (DL.store && DL.store.state.profile.level) || "beginner";
     var systemPrompt = buildSystemInstruction(session.scenario, level, session.tutorMode !== false);
 
-    var contents = session.history.map(function (h) {
+    var recentHistory = session.history.slice(-10);
+    var contents = recentHistory.map(function (h) {
       return {
         role: h.role === "user" ? "user" : "model",
         parts: h.parts
@@ -314,16 +316,24 @@ DL.gemini = (function () {
     });
     contents.push({ role: "user", parts: [{ text: userMessage }] });
 
-    var payload = {
-      contents: contents,
-      systemInstruction: {
-        parts: [{ text: systemPrompt }]
-      },
-      generationConfig: {
+    var useThinkingOff = true;
+    function buildPayload() {
+      var genCfg = {
         temperature: 0.7,
+        maxOutputTokens: 340,
         responseMimeType: "application/json"
+      };
+      if (useThinkingOff) {
+        genCfg.thinkingConfig = { thinkingBudget: 0 };
       }
-    };
+      return {
+        contents: contents,
+        systemInstruction: {
+          parts: [{ text: systemPrompt }]
+        },
+        generationConfig: genCfg
+      };
+    }
 
     var keyAttempts = 0;
     var maxKeyAttempts = keys.length;
@@ -335,7 +345,7 @@ DL.gemini = (function () {
       var currentKey = getActiveKey();
       var currentModel = modelQueue[modelIdx] || activeModel;
 
-      requestGenerate(currentKey, currentModel, payload)
+      requestGenerate(currentKey, currentModel, buildPayload())
         .then(function (data) {
           activeModel = currentModel;
           var tokenCount = data.usageMetadata ? data.usageMetadata.totalTokenCount : 0;
@@ -352,21 +362,30 @@ DL.gemini = (function () {
             parsed = {
               en: text,
               ko: "번역을 생성하지 못했습니다.",
+              coachKo: null,
               correction: null,
               suggestedReplies: [],
               stage: session.stage || 1
             };
           }
 
-          // Commit both turns to session history only on success
+          // Commit compact turns (English reply only) to keep input tokens small & fast
           session.history.push({ role: "user", parts: [{ text: userMessage }] });
-          session.history.push({ role: "model", parts: [{ text: text }] });
+          session.history.push({ role: "model", parts: [{ text: parsed.en || text }] });
+          if (session.history.length > 16) session.history = session.history.slice(-16);
           if (parsed.stage) session.stage = Math.max(session.stage || 1, parsed.stage);
 
           if (cb) cb({ ok: true, data: parsed, tokenCount: tokenCount, keyIndex: activeKeyIndex, model: currentModel });
         })
         .catch(function (err) {
           var status = err && err.status;
+
+          // If a model rejects thinkingConfig with HTTP 400, retry once without it
+          if (status === 400 && useThinkingOff && /thinking/i.test(String(err.message || ""))) {
+            useThinkingOff = false;
+            trySend();
+            return;
+          }
 
           // 404: Model not found -> try next fallback model or discover active model
           if (status === 404) {
@@ -540,6 +559,19 @@ DL.gemini = (function () {
       if (cb) cb({ ok: true, dataUri: ttsCache[cacheKey], cached: true, voice: voice });
       return;
     }
+    if (ttsInflight[cacheKey]) {
+      if (cb) ttsInflight[cacheKey].push(cb);
+      return;
+    }
+    ttsInflight[cacheKey] = cb ? [cb] : [];
+
+    function finishTts(result) {
+      var waiters = ttsInflight[cacheKey] || [];
+      delete ttsInflight[cacheKey];
+      waiters.forEach(function (fn) {
+        try { fn(result); } catch (e) {}
+      });
+    }
 
     var keyAttempts = 0;
     var maxKeyAttempts = keys.length;
@@ -596,7 +628,7 @@ DL.gemini = (function () {
           ttsCache[cacheKey] = dataUri;
           ttsCacheOrder.push(cacheKey);
 
-          if (cb) cb({ ok: true, dataUri: dataUri, voice: voice, model: currentModel });
+          finishTts({ ok: true, dataUri: dataUri, voice: voice, model: currentModel });
         })
         .catch(function (err) {
           var status = err && err.status;
@@ -617,7 +649,7 @@ DL.gemini = (function () {
             tryTts();
             return;
           }
-          if (cb) cb({ ok: false, error: err && err.message ? err.message : "TTS failed" });
+          finishTts({ ok: false, error: err && err.message ? err.message : "TTS failed" });
         });
     }
 

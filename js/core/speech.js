@@ -321,6 +321,94 @@ DL.speech = (function () {
     speakDevice(plain, opts, token);
   }
 
+  function saySequence(items, opts) {
+    opts = opts || {};
+    var list = Array.isArray(items) ? items.filter(function (it) { return it && it.text && String(it.text).trim(); }) : [];
+    if (!list.length) {
+      if (opts.onend) opts.onend();
+      return;
+    }
+    if (list.length === 1) {
+      say(list[0].text, Object.assign({}, opts, { fallbackText: list[0].fallbackText }));
+      return;
+    }
+
+    var token = ++sayToken;
+    try { if (synth) synth.cancel(); } catch (e) {}
+    stopOnline();
+    stopUserVoice();
+
+    var useGemini = (engineFor() === "gemini" || (opts.preferGemini && geminiAvailable())) && geminiAvailable();
+    if (useGemini && DL.gemini && DL.gemini.synthesizeSpeech) {
+      // Prefetch all segments in parallel so segment 2 starts with 0ms delay after segment 1 ends
+      list.slice(1).forEach(function (it) {
+        var cleanNext = String(it.text).replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+        if (cleanNext) DL.gemini.synthesizeSpeech(cleanNext, { voice: opts.geminiVoice }, function () {});
+      });
+    }
+
+    var idx = 0;
+    function playNext() {
+      if (token !== sayToken) return;
+      if (idx >= list.length) {
+        if (opts.onend) opts.onend();
+        return;
+      }
+      var cur = list[idx++];
+      var clean = String(cur.text).replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+      var itemOpts = Object.assign({}, opts, {
+        fallbackText: cur.fallbackText,
+        onend: playNext
+      });
+
+      if (useGemini) {
+        if (cur.geminiOnly) {
+          DL.gemini.synthesizeSpeech(clean, { voice: opts.geminiVoice }, function (res) {
+            if (token !== sayToken) return;
+            if (!res || !res.ok || !res.dataUri) {
+              playNext();
+              return;
+            }
+            var rate = Math.max(0.6, Math.min(1.4, opts.rate || (DL.store && DL.store.state.settings.rate) || 0.95));
+            var audio = new Audio(res.dataUri);
+            onlineAudio = audio;
+            try {
+              audio.preservesPitch = true;
+              audio.webkitPreservesPitch = true;
+              audio.playbackRate = rate;
+            } catch (e) {}
+            audio.onended = function () {
+              if (onlineAudio === audio) onlineAudio = null;
+              playNext();
+            };
+            audio.onerror = function () {
+              if (onlineAudio === audio) onlineAudio = null;
+              playNext();
+            };
+            try {
+              var p = audio.play();
+              if (p && p.catch) p.catch(playNext);
+            } catch (e) {
+              playNext();
+            }
+          });
+          return;
+        }
+        if (speakGemini(clean, itemOpts, token)) return;
+      }
+
+      if (cur.geminiOnly) {
+        playNext();
+        return;
+      }
+      var plain = cur.fallbackText || clean;
+      if (engineFor() === "online" && speakOnline(plain, itemOpts, token)) return;
+      speakDevice(plain, itemOpts, token);
+    }
+
+    playNext();
+  }
+
   function stop() {
     sayToken++;
     stopOnline();
@@ -686,7 +774,7 @@ DL.speech = (function () {
   }
 
   return {
-    available: available, say: say, stop: stop, canListen: canListen, needsHttps: needsHttps,
+    available: available, say: say, saySequence: saySequence, stop: stop, canListen: canListen, needsHttps: needsHttps,
     listen: listen, stopListening: stopListening, isListening: isListening,
     playUserVoice: playUserVoice, hasUserVoice: hasUserVoice, splitTtsChunks: splitTtsChunks,
     similarity: similarity, compareWords: compareWords, normalize: normalize, sound: sound,
