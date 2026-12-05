@@ -316,15 +316,14 @@ DL.gemini = (function () {
     });
     contents.push({ role: "user", parts: [{ text: userMessage }] });
 
-    var useThinkingOff = true;
+    var useCompactConfig = true;
     function buildPayload() {
       var genCfg = {
         temperature: 0.7,
-        maxOutputTokens: 340,
         responseMimeType: "application/json"
       };
-      if (useThinkingOff) {
-        genCfg.thinkingConfig = { thinkingBudget: 0 };
+      if (useCompactConfig) {
+        genCfg.maxOutputTokens = 380;
       }
       return {
         contents: contents,
@@ -380,9 +379,9 @@ DL.gemini = (function () {
         .catch(function (err) {
           var status = err && err.status;
 
-          // If a model rejects thinkingConfig with HTTP 400, retry once without it
-          if (status === 400 && useThinkingOff && /thinking/i.test(String(err.message || ""))) {
-            useThinkingOff = false;
+          // If a model rejects optional config fields with HTTP 400, retry once with minimal config
+          if (status === 400 && useCompactConfig) {
+            useCompactConfig = false;
             trySend();
             return;
           }
@@ -646,6 +645,12 @@ DL.gemini = (function () {
           keyAttempts++;
           if (keyAttempts < maxKeyAttempts && keys.length > 1) {
             rotateKey();
+            tryTts();
+            return;
+          }
+          if (status === 429 && modelIdx + 1 < modelQueue.length) {
+            modelIdx++;
+            keyAttempts = 0;
             tryTts();
             return;
           }

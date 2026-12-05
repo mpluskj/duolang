@@ -258,6 +258,8 @@ DL.speech = (function () {
     return true;
   }
 
+  var geminiFallbackNotified = false;
+
   function speakGemini(clean, opts, token) {
     if (!geminiAvailable()) return false;
     stopOnline();
@@ -266,11 +268,16 @@ DL.speech = (function () {
     DL.gemini.synthesizeSpeech(clean, { voice: opts.geminiVoice }, function (res) {
       if (token !== sayToken) return;
       if (!res || !res.ok || !res.dataUri) {
+        if (!geminiFallbackNotified && DL.toast && res && /429|quota|exhausted/i.test(String(res.error || ""))) {
+          geminiFallbackNotified = true;
+          DL.toast("ℹ️ Gemini AI 음성 한도에 도달해 기본 음성으로 자동 전환했어요.");
+        }
         if (!(onlineAvailable() && speakOnline(fbText, opts, token))) {
           speakDevice(fbText, opts, token);
         }
         return;
       }
+      geminiFallbackNotified = false;
       var audio = new Audio(res.dataUri);
       onlineAudio = audio;
       try {

@@ -277,19 +277,22 @@ test("gemini synthesizeSpeech returns audio dataUri, rotates on 429, and caches 
   loadScript(sb, "js/core/store.js");
   loadScript(sb, "js/core/gemini.js");
   sb.DL.store.setSetting("geminiKeys", ["KEY1", "KEY2"]);
+  sb.DL.store.setSetting("geminiVoice", "Puck");
 
   const res1 = await new Promise((resolve) => {
-    sb.DL.gemini.synthesizeSpeech("Hello world!", { voice: "Kore" }, resolve);
+    sb.DL.gemini.synthesizeSpeech("Hello world!", {}, resolve);
   });
   assert.equal(res1.ok, true);
+  assert.equal(res1.voice, "Puck");
   assert.ok(res1.dataUri.startsWith("data:audio/wav;base64,"));
   assert.equal(callCount, 2);
 
   // Second call for same text+voice should hit memory cache without calling fetch
   const res2 = await new Promise((resolve) => {
-    sb.DL.gemini.synthesizeSpeech("Hello world!", { voice: "Kore" }, resolve);
+    sb.DL.gemini.synthesizeSpeech("Hello world!", {}, resolve);
   });
   assert.equal(res2.ok, true);
+  assert.equal(res2.voice, "Puck");
   assert.equal(res2.cached, true);
   assert.equal(callCount, 2);
 });

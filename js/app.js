@@ -878,7 +878,9 @@ window.DL = window.DL || {};
       }
 
       case "setting:voice-preview":
-        DL.speech.say("Hi! Nice to meet you. Let's practice English together.");
+        DL.speech.say("Hi! Nice to meet you. Let's practice English together.", {
+          preferGemini: DL.store.state.settings.voiceURI === DL.speech.GEMINI_URI
+        });
         return;
 
       case "app:install":
